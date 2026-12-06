@@ -1,1 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AFRICA MESSAGERIE</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app-container">
+    <!-- ÉCRAN 1 : INSCRIPTION / CONNEXION OTP -->
+    <section id="auth-screen" class="card">
+      <div class="brand-header">
+        <div class="logo-badge" aria-hidden="true">
+          <svg class="messenger-logo" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 3C6.48 3 2 7.03 2 12C2 14.47 3.11 16.71 4.91 18.33L4.15 21.35C4.07 21.67 4.41 21.94 4.7 21.79L7.97 20.14C9.22 20.48 10.58 20.67 12 20.67C17.52 20.67 22 16.64 22 11.67C22 7.03 17.52 3 12 3Z" fill="currentColor"/>
+            <path d="M8 10.5H16M8 14H13.5" stroke="#051b11" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1>AFRICA MESSAGERIE</h1>
+          <p class="subtitle">La messagerie fluide et Business pensée pour l'Afrique et le monde.</p>
+        </div>
+      </div>
+
+      <div id="step-phone">
+        <label for="country-code">Indicatif & Numéro</label>
+        <div class="phone-row">
+          <select id="country-code">
+            <option value="+229">🇧🇯 +229</option>
+            <option value="+225">🇨🇮 +225</option>
+            <option value="+228">🇹🇬 +228</option>
+            <option value="+221">🇸🇳 +221</option>
+            <option value="+237">🇨🇲 +237</option>
+            <option value="+234">🇳🇬 +234</option>
+            <option value="+33">🇫🇷 +33</option>
+            <option value="+1">🇺🇸 +1</option>
+          </select>
+          <input type="tel" id="phone-number" placeholder="01 97 00 00 00" />
+        </div>
+        <div id="recaptcha-container"></div>
+        <button id="send-otp-btn" class="btn-primary">Recevoir le code SMS</button>
+      </div>
+
+      <div id="step-otp" class="hidden">
+        <p class="info">Entrez le code à 6 chiffres envoyé sur votre numéro :</p>
+        <input type="text" id="otp-code" maxlength="6" placeholder="123456" />
+        <button id="verify-otp-btn" class="btn-primary">Confirmer et accéder</button>
+      </div>
+
+      <p id="auth-status" class="status-msg"></p>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+  </html>
 
