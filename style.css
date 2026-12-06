@@ -1,1 +1,132 @@
+:root {
+  --bg: #0b0f19;
+  --card: #131a2a;
+  --accent: #00d084;
+  --gold: #f5b041;
+  --text: #f3f6fc;
+  --muted: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+}
+
+.app-container {
+  width: 100%;
+  max-width: 440px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid #1e293b;
+  border-radius: 16px;
+  padding: 24px;
+}
+
+.brand-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.logo-badge {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: #051b11;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.messenger-logo {
+  width: 28px;
+  height: 28px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 1.35rem;
+  color: var(--accent);
+  letter-spacing: 0.5px;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.phone-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+select,
+input {
+  background: #0b0f19;
+  color: var(--text);
+  border: 1px solid #2a3750;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 1rem;
+}
+
+select {
+  width: 110px;
+}
+
+input[type="tel"],
+input[type="text"] {
+  flex: 1;
+  width: 100%;
+}
+
+.btn-primary {
+  width: 100%;
+  margin-top: 12px;
+  padding: 13px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #051b11;
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.hidden {
+  display: none;
+}
+
+.status-msg {
+  margin-top: 14px;
+  font-size: 0.88rem;
+  color: var(--gold);
+  }
 
