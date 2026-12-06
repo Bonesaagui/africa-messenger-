@@ -2,14 +2,14 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, RecaptchaVerifier, signInWithPhoneNumber } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// Remplacez par les clés de votre projet Firebase
 const firebaseConfig = {
-  apiKey: "VOTRE_API_KEY",
-  authDomain: "VOTRE_PROJET.firebaseapp.com",
-  projectId: "VOTRE_PROJET",
-  storageBucket: "VOTRE_PROJET.appspot.com",
-  messagingSenderId: "VOTRE_SENDER_ID",
-  appId: "VOTRE_APP_ID"
+  apiKey: "AIzaSyBpk4fWWvqKr4kV-jz-F6t2ogqNzVE8Fos",
+  authDomain: "africa-messenger-ba2b0.firebaseapp.com",
+  projectId: "africa-messenger-ba2b0",
+  storageBucket: "africa-messenger-ba2b0.firebasestorage.app",
+  messagingSenderId: "998989686688",
+  appId: "1:998989686688:web:c611bceab7c857e8b926c5",
+  measurementId: "G-1T7M78TB2C"
 };
 
 const app = initializeApp(firebaseConfig);
@@ -74,4 +74,3 @@ document.getElementById("verify-otp-btn").addEventListener("click", async () => 
     statusEl.textContent = "Code invalide ou expiré. Vérifiez le SMS reçu.";
   }
 });
-                                                                    
