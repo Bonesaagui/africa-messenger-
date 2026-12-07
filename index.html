@@ -2,545 +2,89 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b141a" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Africa Messenger" />
-  <link rel="manifest" href="./manifest.json" />
-  <link
-    rel="icon"
-    type="image/svg+xml"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='42' fill='%230b141a'/%3E%3Ccircle cx='96' cy='96' r='64' fill='%2325d366'/%3E%3Ctext x='96' y='115' text-anchor='middle' font-family='Arial, sans-serif' font-size='56' font-weight='bold' fill='%23061310'%3EAM%3C/text%3E%3C/svg%3E"
-  />
-  <link
-    rel="apple-touch-icon"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='42' fill='%230b141a'/%3E%3Ccircle cx='96' cy='96' r='64' fill='%2325d366'/%3E%3Ctext x='96' y='115' text-anchor='middle' font-family='Arial, sans-serif' font-size='56' font-weight='bold' fill='%23061310'%3EAM%3C/text%3E%3C/svg%3E"
-  />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#128c7e" />
+  <meta name="description" content="Africa Messenger — Messagerie et plateforme Business fluide." />
   <title>Africa Messenger</title>
-  <link rel="stylesheet" href="style.css" />
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- ÉCRAN 1 : ACCUEIL -->
-    <section id="welcome-screen" class="screen welcome-screen">
-      <div class="welcome-top">
-        <button id="lang-toggle-btn" class="lang-pill" type="button">
-          🌐 Français ▾
-        </button>
-      </div>
-
-      <div class="welcome-hero">
-        <div class="wa-brand-emblem" aria-hidden="true">
-          <div class="emblem-circle">
-            <svg viewBox="0 0 64 64" class="emblem-svg">
-              <path
-                fill="currentColor"
-                d="M32 7C18.19 7 7 18.19 7 32c0 4.42 1.15 8.74 3.34 12.55L7 57l12.8-3.3A24.87 24.87 0 0 0 32 57c13.81 0 25-11.19 25-25S45.81 7 32 7zm12.86 35.42c-.54 1.52-3.13 2.91-4.37 3.1-1.16.18-2.64.25-4.27-.27-.98-.31-2.25-.73-3.87-1.43-6.81-2.94-11.26-9.82-11.6-10.27-.34-.45-2.77-3.68-2.77-7.02 0-3.34 1.75-4.98 2.37-5.66.62-.68 1.35-.85 1.8-.85.45 0 .9.01 1.3.02.42.02.98-.16 1.53 1.17.56 1.36 1.91 4.66 2.08 5 .17.34.28.73.06 1.18-.22.45-.34.73-.67 1.12-.34.39-.71.88-1.01 1.18-.34.34-.69.7-.3 1.37.39.67 1.75 2.89 3.76 4.68 2.58 2.3 4.76 3.01 5.43 3.35.67.34 1.07.28 1.46-.17.39-.45 1.69-1.97 2.14-2.64.45-.68.9-.56 1.52-.34.62.22 3.93 1.85 4.6 2.19.68.34 1.13.51 1.3.79.17.28.17 1.63-.37 3.15z"
-              />
-            </svg>
-          </div>
-          <span class="emblem-pill">Africa Messenger</span>
-        </div>
-
-        <h1 id="welcome-title">Bienvenue sur Africa Messenger</h1>
-        <p id="welcome-subtitle" class="welcome-sub">
-          Discussions directes, groupes, vocaux, appels, photos et contacts africains sur Africa Messenger, sans frais SMS.
-        </p>
-        <p id="welcome-legal" class="legal-copy">
-          Consultez nos <a href="#privacy">Politiques de confidentialité</a>.
-          Appuyez sur &laquo; Accepter et continuer &raquo; pour accepter nos
-          <a href="#terms">Conditions d'utilisation</a>.
-        </p>
-      </div>
-
-      <div class="welcome-footer">
-        <button id="accept-continue-btn" class="btn-primary" type="button">
-          Accepter et continuer
-        </button>
-      </div>
-    </section>
-
-    <!-- ÉCRAN 2 : INSCRIPTION / CONNEXION -->
-    <section id="auth-screen" class="screen auth-screen">
-      <header class="topbar">
-        <button id="back-welcome-btn" class="icon-btn-dark" type="button" aria-label="Retour">
-          ←
-        </button>
-        <div class="topbar-titles">
-          <h2 id="register-heading">Votre numéro de téléphone</h2>
-          <p id="register-sub">Détection automatique du pays • Compte Africa Messenger</p>
-        </div>
-      </header>
-
-      <form id="register-form" class="form-body">
-        <div class="field-group">
-          <label id="country-label" for="country-select">Pays</label>
-          <select id="country-select" class="input-control"></select>
-          <div id="detected-country-badge" class="country-pill">
-            Pays identifié : <strong>Bénin (+229)</strong>
-          </div>
-        </div>
-
-        <div class="field-group">
-          <label id="phone-label" for="phone-input">Numéro de téléphone</label>
-          <div class="phone-split">
-            <input
-              id="dial-code-input"
-              type="text"
-              class="input-control dial-box"
-              value="+229"
-              aria-label="Indicatif pays"
+    <!-- En-tête fixe -->
+    <header id="chatHeader" class="chat-header">
+      <div class="chat-header-left">
+        <button type="button" id="backBtn" class="icon-btn" aria-label="Retour">←</button>
+        <div class="avatar-wrap" aria-hidden="true">
+          <svg class="africa-am-logo" viewBox="0 0 120 120" width="38" height="38" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="60" cy="60" r="58" fill="#128c7e" />
+            <path
+              d="M44 22 L66 20 L78 30 L88 46 L82 64 L70 82 L58 100 L50 96 L52 76 L38 62 L32 44 Z"
+              fill="#25d366"
+              stroke="#ffffff"
+              stroke-width="2.5"
             />
-            <input
-              id="phone-input"
-              type="tel"
-              class="input-control phone-box"
-              placeholder="01 97 00 00 00"
-              autocomplete="tel-national"
-              required
-            />
-          </div>
-          <div id="full-number-preview" class="helper-note">
-            Numéro complet : <strong>+229</strong>
-          </div>
+            <text
+              x="60"
+              y="67"
+              text-anchor="middle"
+              fill="#075e54"
+              font-family="Arial, sans-serif"
+              font-size="28"
+              font-weight="900"
+            >AM</text>
+          </svg>
         </div>
-
-        <div class="field-group">
-          <label id="pin-label" for="pin-input">Code PIN d'accès (4 à 8 chiffres)</label>
-          <input
-            id="pin-input"
-            type="password"
-            inputmode="numeric"
-            maxlength="8"
-            class="input-control"
-            placeholder="••••"
-            required
-          />
-        </div>
-
-        <p id="auth-status" class="status-banner"></p>
-
-        <div class="form-bottom">
-          <button id="submit-auth-btn" class="btn-primary" type="submit">
-            Valider et continuer
-          </button>
-        </div>
-      </form>
-    </section>
-
-    <!-- ÉCRAN 3 : LISTE PRINCIPALE STYLE WHATSAPP / WHATSAPP BUSINESS -->
-    <section id="home-screen" class="screen home-screen">
-      <header class="wa-header">
-        <div class="wa-brand-wrap">
-          <span class="wa-brand">Africa Messenger</span>
-          <span id="my-account-pill" class="wa-account-sub"></span>
-        </div>
-        <div class="wa-header-actions">
-          <button id="share-invite-btn" class="wa-icon-btn" type="button" title="Partager le lien d'invitation">
-            🔗
-          </button>
-          <button id="menu-more-btn" class="wa-icon-btn" type="button" title="Options">
-            ⋮
-          </button>
-        </div>
-      </header>
-
-      <div id="more-menu-popover" class="wa-popover hidden">
-        <button id="menu-new-group-btn" class="popover-btn" type="button">
-          Nouveau groupe
-        </button>
-        <button id="menu-new-chat-btn" class="popover-btn" type="button">
-          Nouvelle discussion / numéro
-        </button>
-        <button id="menu-import-phone-btn" class="popover-btn" type="button">
-          Importer contacts du téléphone
-        </button>
-        <button id="menu-invite-btn" class="popover-btn" type="button">
-          Partager Africa Messenger
-        </button>
-        <button id="menu-contacts-tab-btn" class="popover-btn" type="button">
-          Sélectionner un contact
-        </button>
-        <button id="menu-settings-btn" class="popover-btn" type="button">
-          Paramètres
-        </button>
-        <button id="logout-btn" class="popover-btn danger-text" type="button">
-          Déconnexion
-        </button>
-      </div>
-
-      <div class="wa-search-wrap">
-        <div class="wa-search-box">
-          <span class="search-ico">🔍</span>
-          <input
-            id="search-chats-input"
-            type="text"
-            class="wa-search-input"
-            placeholder="Rechercher..."
-          />
+        <div class="peer-meta">
+          <div id="peerName" class="peer-name">Africa Messenger</div>
+          <div id="peerStatus" class="peer-status">En ligne</div>
         </div>
       </div>
+      <div id="chatHeaderActions" class="chat-header-actions"></div>
+    </header>
 
-      <!-- Onglet 1 : Discussions -->
-      <div id="tab-discussions" class="wa-tab-panel active">
-        <div id="threads-list" class="threads-list"></div>
+    <!-- Zone de messages défilante -->
+    <main id="chatMain" class="chat-main">
+      <div id="messagesList" class="messages-list" role="log" aria-live="polite"></div>
+    </main>
+
+    <!-- Bandeau Répondre / Modifier -->
+    <div id="replyPreviewBar" class="reply-preview-bar" style="display:none;">
+      <div class="reply-preview-content">
+        <strong id="replyPreviewTitle" class="reply-preview-title">Réponse</strong>
+        <p id="replyPreviewText" class="reply-preview-text"></p>
       </div>
+      <button type="button" id="cancelReplyBtn" class="icon-btn" aria-label="Annuler">✕</button>
+    </div>
 
-      <!-- Onglet 2 : Groupes -->
-      <div id="tab-groupes" class="wa-tab-panel">
-        <div class="contacts-toolbar">
-          <button id="open-create-group-btn" class="btn-primary-sm full-w" type="button">
-            + Créer un groupe Africa Messenger
-          </button>
-        </div>
-        <div id="groups-list" class="threads-list"></div>
-      </div>
-
-      <!-- Onglet 3 : Sélectionner un contact (Africa Messenger + Contacts du téléphone) -->
-      <div id="tab-contacts" class="wa-tab-panel">
-        <div class="picker-top-summary">
-          <div class="picker-heading">Sélectionner un contact</div>
-          <div id="picker-contacts-count" class="picker-subcount">0 contact</div>
-        </div>
-
-        <div class="picker-quick-actions">
-          <button id="picker-new-group-btn" class="picker-action-row" type="button">
-            <span class="picker-circle-ico">👥+</span>
-            <span>Nouveau groupe</span>
-          </button>
-          <button id="add-direct-contact-btn" class="picker-action-row" type="button">
-            <span class="picker-circle-ico">👤+</span>
-            <span>Nouveau contact (Nom &amp; Numéro)</span>
-          </button>
-          <button id="import-phone-contacts-btn" class="picker-action-row" type="button">
-            <span class="picker-circle-ico">📱</span>
-            <span>Contacts du téléphone (.vcf / Carnet)</span>
-          </button>
-        </div>
-
-        <input id="vcf-file-input" type="file" accept=".vcf,text/vcard" class="hidden" />
-        <p id="contacts-import-status" class="status-banner chat-status-pad"></p>
-
-        <div class="picker-section-label">Contacts sur Africa Messenger &amp; Téléphone</div>
-        <div id="contacts-list" class="threads-list"></div>
-      </div>
-
-      <!-- Onglet 4 : Outils -->
-      <div id="tab-outils" class="wa-tab-panel">
-        <div class="info-card-dark">
-          <h3>Outils Africa Messenger</h3>
-          <p><strong>Profil &amp; Apparence :</strong> ouvrez <strong>Paramètres</strong> dans le menu ⋮ pour modifier votre photo de profil, votre nom et passer en mode Sombre ou Clair.</p>
-          <p><strong>Appels, Vocaux &amp; Photos :</strong> lancez un appel audio/vidéo en haut, envoyez un vocal avec 🎤 ou une photo/fichier avec + dans chaque discussion.</p>
-          <p id="tools-user-detail" class="muted-small"></p>
-        </div>
-      </div>
-
-      <!-- Bouton flottant "+" -->
-      <button id="fab-new-chat-btn" class="wa-fab" type="button" aria-label="Nouvelle discussion ou contact">
-        +
-      </button>
-
-      <!-- Barre inférieure style WhatsApp -->
-      <nav class="wa-bottom-nav" aria-label="Navigation principale">
-        <button class="nav-tab active" data-tab="discussions" type="button">
-          <span class="nav-ico-wrap">
-            💬
-            <span id="unread-badge" class="nav-badge hidden">0</span>
-          </span>
-          <span>Discussions</span>
-        </button>
-        <button class="nav-tab" data-tab="groupes" type="button">
-          <span class="nav-ico-wrap">⌾<span class="nav-dot"></span></span>
-          <span>Groupes</span>
-        </button>
-        <button class="nav-tab" data-tab="contacts" type="button">
-          <span class="nav-ico-wrap">👥</span>
-          <span>Contacts</span>
-        </button>
-        <button class="nav-tab" data-tab="outils" type="button">
-          <span class="nav-ico-wrap">🏪<span class="nav-dot"></span></span>
-          <span>Outils</span>
-        </button>
-      </nav>
-    </section>
-
-    <!-- ÉCRAN 3B : PARAMÈTRES (PROFIL, PHOTO, NOM & THÈME CLAIR / SOMBRE) -->
-    <section id="settings-screen" class="screen settings-screen">
-      <header class="topbar">
-        <button id="back-from-settings-btn" class="icon-btn-dark" type="button" aria-label="Retour">
-          ←
-        </button>
-        <div class="topbar-titles">
-          <h2>Paramètres</h2>
-          <p>Profil, photo de compte et thème de l'écran</p>
-        </div>
-      </header>
-
-      <div class="settings-body">
-        <div class="profile-card-box">
-          <div class="profile-photo-wrap">
-            <button id="pick-profile-photo-btn" class="profile-avatar-picker" type="button" title="Choisir une photo de profil">
-              <img id="profile-photo-preview" class="profile-photo-img hidden" alt="Photo de profil" />
-              <span id="profile-photo-initials" class="profile-photo-initials">AM</span>
-              <span class="profile-camera-badge">📷</span>
-            </button>
-            <input id="profile-photo-input" type="file" accept="image/*" class="hidden" />
-            <div class="profile-photo-hint">Appuyez sur le cadre pour choisir votre photo</div>
-          </div>
-
-          <div class="field-group">
-            <label for="profile-name-input">Votre nom</label>
-            <input
-              id="profile-name-input"
-              type="text"
-              class="input-control"
-              placeholder="Entrez votre nom visible sur Africa Messenger"
-            />
-          </div>
-
-          <div class="field-group">
-            <label for="profile-about-input">Statut / À propos</label>
-            <input
-              id="profile-about-input"
-              type="text"
-              class="input-control"
-              placeholder="Ex. Disponible sur Africa Messenger"
-            />
-          </div>
-
-          <div id="profile-phone-readonly" class="helper-note"></div>
-          <p id="settings-status" class="status-banner"></p>
-
-          <button id="save-profile-btn" class="btn-primary-sm full-w" type="button">
-            Enregistrer mon profil
-          </button>
-        </div>
-
-        <div class="theme-card-box">
-          <h3>Apparence &amp; Fond d'écran</h3>
-          <p class="modal-sub">Choisissez le fond noir (sombre) ou blanc (clair) pour votre écran.</p>
-
-          <div class="theme-choice-grid">
-            <button id="theme-dark-btn" class="theme-choice-btn" type="button">
-              <span class="theme-swatch dark-swatch"></span>
-              <span>Sombre (Noir)</span>
-            </button>
-            <button id="theme-light-btn" class="theme-choice-btn" type="button">
-              <span class="theme-swatch light-swatch"></span>
-              <span>Clair (Blanc)</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ÉCRAN 4 : FENÊTRE DE CONVERSATION -->
-    <section id="chat-screen" class="screen chat-screen">
-      <header class="chat-topbar">
-        <div class="chat-identity">
-          <button id="back-to-home-btn" class="icon-btn-dark" type="button" aria-label="Retour">
-            ←
-          </button>
-          <div id="contact-avatar" class="avatar">AM</div>
-          <div class="identity-text">
-            <div id="active-contact-title" class="contact-name">Contact</div>
-            <div id="contact-presence-sub" class="my-number-sub">Africa Messenger</div>
-          </div>
-        </div>
-        <div class="chat-header-tools">
-          <button id="video-call-btn" class="chat-tool-btn" type="button" title="Appel vidéo" aria-label="Appel vidéo">
-            🎥
-          </button>
-          <button id="voice-call-btn" class="chat-tool-btn" type="button" title="Appel vocal" aria-label="Appel vocal">
-            📞
-          </button>
-          <button id="chat-invite-btn" class="mini-invite-btn" type="button">Inviter</button>
-        </div>
-      </header>
-
-      <main id="messages-list" class="chat-canvas"></main>
-
-      <p id="chat-status" class="status-banner chat-status-pad"></p>
-
-      <div id="attach-menu-popover" class="attach-popover hidden">
-        <button id="attach-camera-btn" class="attach-option-btn" type="button">
-          📷 Prendre une photo
-        </button>
-        <button id="attach-photo-btn" class="attach-option-btn" type="button">
-          🖼️ Choisir une photo
-        </button>
-        <button id="attach-file-btn" class="attach-option-btn" type="button">
-          📎 Choisir un fichier
-        </button>
-      </div>
-      <input id="camera-capture-input" type="file" accept="image/*" capture="environment" class="hidden" />
-      <input id="gallery-photo-input" type="file" accept="image/*" class="hidden" />
-      <input id="any-file-input" type="file" class="hidden" />
-
-      <div id="recording-indicator" class="recording-bar hidden">
-        <span class="rec-dot"></span>
-        <span id="recording-timer-text">Enregistrement vocal... 00:00</span>
-        <button id="cancel-voice-btn" class="rec-cancel-btn" type="button">Annuler</button>
-      </div>
-
-      <form id="message-form" class="chat-composer">
-        <button id="attach-plus-btn" class="attach-plus-btn" type="button" title="Joindre photo ou fichier" aria-label="Joindre photo ou fichier">
-          +
-        </button>
+    <!-- Barre de saisie fixe -->
+    <footer id="chatComposer" class="chat-composer">
+      <button type="button" id="attachBtn" class="icon-btn composer-btn" aria-label="Joindre">+</button>
+      <div class="composer-input-wrap">
         <input
-          id="message-input"
           type="text"
-          class="composer-input"
+          id="messageInput"
+          class="message-input"
           placeholder="Message ou lien..."
           autocomplete="off"
         />
-        <button id="mic-voice-btn" class="mic-circle-btn" type="button" title="Message vocal" aria-label="Message vocal">
-          🎤
-        </button>
-        <button id="send-msg-btn" class="send-circle-btn hidden" type="submit" aria-label="Envoyer">
-          ➤
-        </button>
-      </form>
-    </section>
-
-    <!-- MODALE APPEL AUDIO / VIDÉO STYLE WHATSAPP -->
-    <div id="call-modal" class="wa-modal call-overlay hidden">
-      <div class="call-screen-panel">
-        <div class="call-top-bar">
-          <button id="minimize-call-btn" class="call-top-btn" type="button" title="Réduire">
-            ↙
-          </button>
-          <div class="call-header-center">
-            <div id="call-target-name" class="call-contact-title">Contact</div>
-            <div id="call-state-label" class="call-sub-status">🔒 Appel Africa Messenger</div>
-          </div>
-          <button id="call-add-person-btn" class="call-top-btn" type="button" title="Inviter">
-            👤+
-          </button>
-        </div>
-
-        <div class="call-center-stage">
-          <div id="call-avatar" class="call-avatar-xl">AM</div>
-          <video id="call-local-video" class="call-video-preview hidden" autoplay muted playsinline></video>
-          <div id="call-mode-badge" class="call-mode-chip">Appel vocal</div>
-        </div>
-
-        <div class="call-bottom-dock">
-          <div class="call-dock-row">
-            <button id="toggle-speaker-btn" class="call-round-btn" type="button">
-              <span class="call-round-ico">🔊</span>
-              <span>Haut-parleur</span>
-            </button>
-            <button id="toggle-camera-btn" class="call-round-btn" type="button">
-              <span class="call-round-ico">🎥</span>
-              <span>Vidéo</span>
-            </button>
-            <button id="toggle-mute-btn" class="call-round-btn" type="button">
-              <span class="call-round-ico">🎤</span>
-              <span>Désactiver micro</span>
-            </button>
-          </div>
-
-          <div class="call-dock-row">
-            <button id="call-more-btn" class="call-round-btn" type="button">
-              <span class="call-round-ico">•••</span>
-              <span>Plus</span>
-            </button>
-            <button id="call-share-btn" class="call-round-btn" type="button">
-              <span class="call-round-ico">⤴</span>
-              <span>Partager</span>
-            </button>
-            <button id="hangup-call-btn" class="call-round-btn hangup-circle" type="button">
-              <span class="call-round-ico">📞</span>
-              <span>Terminer</span>
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
+      <button type="button" id="voiceRecordBtn" class="icon-btn voice-btn" aria-label="Message vocal">🎤</button>
+      <button type="button" id="sendMessageBtn" class="icon-btn send-btn" aria-label="Envoyer" style="display:none;">➤</button>
+    </footer>
+  </div>
 
-    <!-- NOTIFICATION D'AVERTISSEMENT (LIMITE DE 1 000 LIENS ATTEINTE) -->
-    <div id="warning-notice-modal" class="wa-modal hidden">
-      <div class="wa-modal-card warning-card">
-        <div class="warning-head">
-          <span class="warning-icon">⚠️</span>
-          <h3>Avertissement de limite de liens</h3>
-        </div>
-        <p id="warning-notice-text" class="warning-body">
-          Vous avez atteint la limite de 1 000 envois de liens aujourd'hui.
-        </p>
-        <div class="modal-actions">
-          <button id="close-warning-btn" class="btn-primary-sm" type="button">Compris</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODALE : SAISIR UN NUMÉRO / AJOUTER UN CONTACT ET DISCUTER -->
-    <div id="direct-number-modal" class="wa-modal hidden">
-      <div class="wa-modal-card">
-        <h3>Nouveau contact</h3>
-        <p class="modal-sub">
-          Saisissez le nom et le numéro du contact pour l'enregistrer et démarrer la discussion immédiatement.
-        </p>
-        <label for="modal-contact-name">Nom du contact</label>
-        <input
-          id="modal-contact-name"
-          type="text"
-          class="input-control modal-input"
-          placeholder="Ex. Kofi Mensah"
-        />
-        <label for="modal-target-phone">Numéro de téléphone (format international)</label>
-        <input
-          id="modal-target-phone"
-          type="tel"
-          class="input-control modal-input"
-          placeholder="+229 01 90 00 00 00"
-        />
-        <p id="modal-phone-error" class="status-banner"></p>
-        <div class="modal-actions">
-          <button id="cancel-modal-btn" class="btn-ghost-modal" type="button">Annuler</button>
-          <button id="confirm-direct-chat-btn" class="btn-primary-sm" type="button">Discuter</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODALE : CRÉER UN GROUPE AFRICA MESSENGER -->
-    <div id="create-group-modal" class="wa-modal hidden">
-      <div class="wa-modal-card group-modal-card">
-        <h3>Nouveau groupe</h3>
-        <p class="modal-sub">
-          Donnez un nom au groupe et sélectionnez les contacts à ajouter.
-        </p>
-        <label for="group-name-input">Nom du groupe</label>
-        <input
-          id="group-name-input"
-          type="text"
-          class="input-control modal-input"
-          placeholder="Ex. Famille, Commerce, Équipe..."
-        />
-        <label for="group-extra-phone">Ajouter un numéro supplémentaire (facultatif)</label>
-        <input
-          id="group-extra-phone"
-          type="tel"
-          class="input-control modal-input"
-          placeholder="+229 01 90 00 00 00"
-        />
-        <div class="group-members-section">
-          <div class="members-label">Sélectionner vos contacts :</div>
-          <div id="group-contacts-checklist" class="group-checklist"></div>
-        </div>
-        <p id="group-modal-error" class="status-banner"></p>
-        <div class="modal-actions">
-          <button id="cancel-group-btn" class="btn-ghost-modal" type="button">Annuler</button>
-          <button id="confirm-create-group-btn" class="btn-primary-sm" type="button">Créer le groupe</button>
-        </div>
-      </div>
+  <!-- Modale légère -->
+  <div id="appModal" class="app-modal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="app-modal-card">
+      <h3 id="appModalTitle" class="app-modal-title">Action</h3>
+      <div id="appModalBody" class="app-modal-body"></div>
+      <div id="appModalActions" class="app-modal-actions"></div>
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <!-- Si vous utilisez Firebase SDK global, placez votre initialisation avant ./app.js -->
+  <script src="./app.js" defer></script>
 </body>
 </html>
+
