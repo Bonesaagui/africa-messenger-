@@ -1,0 +1,25 @@
+{
+  "name": "Africa Messenger",
+  "short_name": "Africa Messenger",
+  "description": "Discussions directes, groupes, vocaux, appels, photos et contacts sur Africa Messenger.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b141a",
+  "theme_color": "#0b141a",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='42' fill='%230b141a'/%3E%3Ccircle cx='96' cy='96' r='64' fill='%2325d366'/%3E%3Ctext x='96' y='115' text-anchor='middle' font-family='Arial, sans-serif' font-size='56' font-weight='bold' fill='%23061310'%3EAM%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%230b141a'/%3E%3Ccircle cx='256' cy='256' r='170' fill='%2325d366'/%3E%3Ctext x='256' y='306' text-anchor='middle' font-family='Arial, sans-serif' font-size='148' font-weight='bold' fill='%23061310'%3EAM%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
