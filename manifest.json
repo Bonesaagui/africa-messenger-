@@ -1,7 +1,7 @@
 {
   "name": "Africa Messenger",
   "short_name": "Africa Messenger",
-  "description": "Application de messagerie et plateforme Business Africa Messenger.",
+  "description": "Messagerie et plateforme Business Africa Messenger.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -24,4 +24,3 @@
     }
   ]
 }
-
