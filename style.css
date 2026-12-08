@@ -4,6 +4,7 @@
   --bg-muted: #f0f2f5;
   --primary: #128c7e;
   --primary-dark: #075e54;
+  --accent-green: #25d366;
   --bubble-out: #d9fdd3;
   --bubble-in: #ffffff;
   --text-main: #111b21;
@@ -46,11 +47,13 @@ body {
   background-color: var(--bg-app);
 }
 
-/* En-tête, barre filtre et saisie fixes */
+/* Zones fixes en haut et en bas */
 .chat-header,
 .reply-preview-bar,
 .chat-composer,
-#amFilterBar {
+#amFilterBar,
+#amLiveContactsStrip,
+#amBottomNav {
   flex: 0 0 auto;
   position: relative;
   z-index: 25;
@@ -128,7 +131,7 @@ body {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
-  padding: 12px 10px 20px;
+  padding: 12px 10px 84px;
   background-color: var(--bg-app);
 }
 
@@ -342,6 +345,59 @@ body {
   background-color: var(--danger);
 }
 
+/* Navigation basse 4 onglets & Bouton flottant + */
+#amBottomNav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-soft);
+  z-index: 30;
+}
+
+.am-nav-btn {
+  border: none;
+  background: transparent;
+  padding: 8px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.am-nav-btn.active {
+  color: var(--primary-dark);
+  font-weight: 700;
+}
+
+#amFabNew {
+  position: fixed;
+  right: 16px;
+  bottom: 72px;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  border: none;
+  background: var(--accent-green);
+  color: #0b141a;
+  font-size: 26px;
+  font-weight: 700;
+  box-shadow: 0 5px 16px rgba(11, 20, 26, 0.28);
+  z-index: 35;
+  cursor: pointer;
+}
+
+.am-tab-panel {
+  background: var(--bg-surface);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
 /* Modale standard */
 .app-modal {
   position: fixed;
@@ -356,16 +412,18 @@ body {
 
 .app-modal-card {
   width: 100%;
-  max-width: 400px;
+  max-width: 410px;
+  max-height: 88dvh;
+  overflow-y: auto;
   background: var(--bg-surface);
-  border-radius: 12px;
-  padding: 16px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
 }
 
 .app-modal-title {
   margin: 0 0 10px;
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .app-modal-actions {
@@ -405,5 +463,4 @@ body {
 #amFullscreenCallOverlay .am-call-bottom {
   position: relative;
   z-index: 2;
-  }
-  
+}
