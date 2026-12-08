@@ -1,11 +1,14 @@
-(function initAfricaMessengerFull() {
+(function initAfricaMessengerComplete() {
   "use strict";
 
   const STORAGE_KEYS = {
     accepted: "africaMessengerAcceptedV1",
     session: "africaMessengerSessionV1",
-    businessProfile: "africaMessengerBusinessV1"
+    businessProfile: "africaMessengerBusinessV1",
+    myPhoto: "africaMessengerMyPhoto"
   };
+
+  const URL_REGEX = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
 
   const state = {
     replyTo: null,
@@ -16,10 +19,15 @@
     recordStartTime: 0,
     isRecording: false,
     typingTimer: null,
-    activeStream: null,
     activePeerId: null,
     activeFilter: "all",
     searchQuery: "",
+    longPressTimer: null,
+    ringTimer: null,
+    audioCtx: null,
+    activeCallStream: null,
+    activityUnsub: null,
+    messagesUnsub: null,
     quickReplies: [
       "Bonjour ! Merci pour votre message, je vous réponds tout de suite.",
       "Voici le lien direct pour commander ou payer en toute simplicité.",
@@ -70,6 +78,10 @@
     };
   }
 
+  function getMyId() {
+    return window.currentUserId || localStorage.getItem("africaMessengerUserId") || "";
+  }
+
   function formatTime(dateObj) {
     const d = dateObj || new Date();
     return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
@@ -106,6 +118,56 @@
     voiceBtn.style.display = hasText ? "none" : "inline-flex";
   }
 
+  function linkifyIntoElement(container, rawText) {
+    container.innerHTML = "";
+    const text = String(rawText || "");
+    let lastIndex = 0;
+    URL_REGEX.lastIndex = 0;
+    let match;
+
+    while ((match = URL_REGEX.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const rawUrl = match[0];
+      const href = rawUrl.startsWith("http") ? rawUrl : "https://" + rawUrl;
+      const a = document.createElement("a");
+      a.href = href;
+      a.textContent = rawUrl;
+      a.className = "msg-link";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      container.appendChild(a);
+      lastIndex = match.index + rawUrl.length;
+    }
+
+    if (lastIndex < text.length) {
+      container.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+    container.dataset.linkified = "1";
+  }
+
+  function resizeImageToDataUrl(file, maxSize, callback) {
+    const reader = new FileReader();
+    reader.onload = function () {
+      const img = new Image();
+      img.onload = function () {
+        const ratio = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const w = Math.round(img.width * ratio);
+        const h = Math.round(img.height * ratio);
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        callback(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /* === SESSION & ONBOARDING === */
   function getSession() {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.session);
@@ -160,46 +222,6 @@
         { merge: true }
       )
       .catch(function () {});
-  }
-
-  function notifyTypingStatus(isTyping) {
-    if (typeof db === "undefined" || !db || typeof db.collection !== "function") return;
-    const myId = window.currentUserId || localStorage.getItem("africaMessengerUserId") || "";
-    if (!myId) return;
-    db.collection("users")
-      .doc(String(myId))
-      .set(
-        {
-          isTyping: Boolean(isTyping),
-          typingTo: isTyping ? state.activePeerId || "" : "",
-          lastSeen: Date.now(),
-          online: true
-        },
-        { merge: true }
-      )
-      .catch(function () {});
-  }
-
-  function watchPeerPresence(peerId) {
-    const { peerStatus } = getEls();
-    state.activePeerId = peerId || null;
-    if (!peerId || typeof db === "undefined" || !db || typeof db.collection !== "function") {
-      if (peerStatus) peerStatus.textContent = "En ligne";
-      return;
-    }
-    db.collection("users")
-      .doc(String(peerId))
-      .onSnapshot(function (doc) {
-        if (!doc || !doc.exists || !peerStatus) return;
-        const data = doc.data() || {};
-        if (data.isTyping) {
-          peerStatus.textContent = "En train d'écrire...";
-        } else if (data.online) {
-          peerStatus.textContent = "En ligne";
-        } else {
-          peerStatus.textContent = formatLastSeen(data.lastSeen);
-        }
-      }, function () {});
   }
 
   function mountOnboardingOverlay() {
@@ -322,6 +344,61 @@
     }
     overlay.appendChild(card);
     document.body.appendChild(overlay);
+  }
+
+  /* === ACTIVITÉ EN DIRECT (ÉCRITURE / ENREGISTREMENT VOCAL) === */
+  function syncActivity(activityType) {
+    if (typeof db === "undefined" || !db || typeof db.collection !== "function") return;
+    const myId = getMyId();
+    if (!myId) return;
+    db.collection("users")
+      .doc(String(myId))
+      .set(
+        {
+          activity: activityType || "",
+          isTyping: activityType === "typing",
+          isRecordingVoice: activityType === "recording_audio",
+          lastSeen: Date.now(),
+          online: true
+        },
+        { merge: true }
+      )
+      .catch(function () {});
+  }
+
+  function watchPeerPresence(peerId) {
+    const { peerStatus } = getEls();
+    state.activePeerId = peerId || null;
+    window.activePeerId = peerId || null;
+    if (!peerId || typeof db === "undefined" || !db || typeof db.collection !== "function") {
+      if (peerStatus) peerStatus.textContent = "En ligne";
+      return;
+    }
+    if (state.activityUnsub) {
+      state.activityUnsub();
+      state.activityUnsub = null;
+    }
+    state.activityUnsub = db.collection("users").doc(String(peerId)).onSnapshot(function (doc) {
+      if (!doc || !doc.exists || !peerStatus) return;
+      const d = doc.data() || {};
+      if (d.activity === "recording_audio" || d.isRecordingVoice) {
+        peerStatus.textContent = "Enregistre un message vocal...";
+      } else if (d.activity === "typing" || d.isTyping) {
+        peerStatus.textContent = "En train d'écrire...";
+      } else if (d.online) {
+        peerStatus.textContent = "En ligne";
+      } else {
+        peerStatus.textContent = formatLastSeen(d.lastSeen);
+      }
+    }, function () {});
+  }
+
+  /* === MENU APPUIS LONG & ACTIONS MESSAGES === */
+  function openBubbleMenu(bubble) {
+    document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
+      if (el !== bubble) el.classList.remove("am-menu-open");
+    });
+    bubble.classList.add("am-menu-open");
   }
 
   function setReplyContext(msgId, authorName, snippet) {
@@ -447,7 +524,7 @@
     if (opts.senderName) bubble.dataset.senderName = opts.senderName;
     if (opts.audioUrl) bubble.dataset.audioUrl = opts.audioUrl;
 
-    if (opts.replyTo && opts.replyTo.text) {
+     if (opts.replyTo && opts.replyTo.text) {
       const quote = document.createElement("div");
       quote.style.cssText =
         "border-left:3px solid #128c7e;padding:4px 8px;margin-bottom:6px;background:rgba(0,0,0,0.05);border-radius:6px;font-size:12px;";
@@ -465,12 +542,13 @@
       player.className = "voice-player";
       player.controls = true;
       player.preload = "metadata";
+      player.setAttribute("playsinline", "");
       player.src = opts.audioUrl;
       bubble.appendChild(player);
     } else {
       const textEl = document.createElement("span");
       textEl.className = "msg-text";
-      textEl.textContent = opts.text || "";
+      linkifyIntoElement(textEl, opts.text || "");
       bubble.appendChild(textEl);
     }
 
@@ -482,21 +560,41 @@
     return bubble;
   }
 
-  function upgradeExistingBubbles(root) {
+  function normalizeAllBubbles(root) {
     const scope = root || document;
     scope.querySelectorAll(".msg-bubble, .message-item, .chat-message").forEach(function (bubble) {
-      const audioSrc = bubble.dataset.audioUrl || bubble.dataset.audio || bubble.dataset.voiceUrl || "";
-      const existingAudio = bubble.querySelector("audio");
-      if (existingAudio) {
-        existingAudio.controls = true;
-        existingAudio.preload = "metadata";
-      } else if (audioSrc && (bubble.textContent || "").toLowerCase().indexOf("vocal") !== -1) {
-        const player = document.createElement("audio");
-        player.className = "voice-player";
-        player.controls = true;
-        player.preload = "metadata";
-        player.src = audioSrc;
-        bubble.appendChild(player);
+      const textEl = bubble.querySelector(".msg-text, .message-text");
+      const rawText = textEl ? textEl.textContent : "";
+
+      if (textEl && !textEl.dataset.linkified && URL_REGEX.test(rawText)) {
+        linkifyIntoElement(textEl, rawText);
+      }
+
+      const audioSrc =
+        bubble.dataset.audioUrl ||
+        bubble.dataset.audio ||
+        bubble.dataset.voiceUrl ||
+        bubble.getAttribute("data-audio") ||
+        "";
+      let audioEl = bubble.querySelector("audio");
+
+      if (!audioEl && audioSrc) {
+        audioEl = document.createElement("audio");
+        audioEl.className = "voice-player";
+        audioEl.controls = true;
+        audioEl.preload = "metadata";
+        audioEl.setAttribute("playsinline", "");
+        audioEl.src = audioSrc;
+        const actions = bubble.querySelector(".msg-actions, .message-actions");
+        if (actions) {
+          bubble.insertBefore(audioEl, actions);
+        } else {
+          bubble.appendChild(audioEl);
+        }
+      } else if (audioEl) {
+        audioEl.controls = true;
+        audioEl.preload = "metadata";
+        audioEl.setAttribute("playsinline", "");
       }
 
       if (!bubble.querySelector(".msg-actions, .message-actions")) {
@@ -504,7 +602,7 @@
           bubble.classList.contains("outgoing") ||
           bubble.classList.contains("sent") ||
           bubble.classList.contains("me");
-        bubble.appendChild(buildActionBar(isOutgoing, Boolean(existingAudio || audioSrc)));
+        bubble.appendChild(buildActionBar(isOutgoing, Boolean(audioEl || audioSrc)));
       }
     });
   }
@@ -526,7 +624,7 @@
 
     if (state.editingBubble) {
       const textNode = state.editingBubble.querySelector(".msg-text, .message-text");
-      if (textNode) textNode.textContent = text;
+      if (textNode) linkifyIntoElement(textNode, text);
       const metaNode = state.editingBubble.querySelector(".msg-meta, .msg-time");
       if (metaNode && metaNode.textContent.indexOf("Modifié") === -1) {
         metaNode.textContent = "Modifié " + metaNode.textContent;
@@ -534,15 +632,17 @@
       if (state.editingMsgId && typeof db !== "undefined" && db) {
         db.collection("messages")
           .doc(String(state.editingMsgId))
-          .set({ text: text, edited: true }, { merge: true })
+          .set({ text: text, edited: true, updatedAt: Date.now() }, { merge: true })
           .catch(function () {});
       }
+      state.editingBubble.classList.remove("am-menu-open");
       clearComposerContext();
       return;
     }
 
     const msgData = {
       text: text,
+      senderId: getMyId(),
       outgoing: true,
       time: formatTime(),
       replyTo: state.replyTo,
@@ -557,10 +657,38 @@
         if (docRef && docRef.id) bubble.dataset.msgId = docRef.id;
       });
     }
-    notifyTypingStatus(false);
+    syncActivity("");
     clearComposerContext();
   }
 
+  function listenRemoteMessageUpdates() {
+    if (typeof db === "undefined" || !db || typeof db.collection !== "function") return;
+    if (state.messagesUnsub) return;
+
+    state.messagesUnsub = db.collection("messages").onSnapshot(function (snap) {
+      snap.docChanges().forEach(function (change) {
+        const docId = change.doc.id;
+        const bubble = document.querySelector('[data-msg-id="' + docId + '"], [data-id="' + docId + '"]');
+        if (!bubble) return;
+
+        if (change.type === "removed") {
+          bubble.remove();
+        } else if (change.type === "modified") {
+          const data = change.doc.data() || {};
+          if (data.deleted) {
+            bubble.remove();
+            return;
+          }
+          const txtEl = bubble.querySelector(".msg-text, .message-text");
+          if (txtEl && typeof data.text === "string") {
+            linkifyIntoElement(txtEl, data.text);
+          }
+        }
+      });
+    }, function () {});
+  }
+
+  /* === ENREGISTREMENT VOCAL & MÉDIAS === */
   async function toggleVoiceRecording() {
     const { voiceBtn, messagesList } = getEls();
     if (!voiceBtn) return;
@@ -569,6 +697,7 @@
       state.isRecording = false;
       voiceBtn.classList.remove("recording");
       voiceBtn.textContent = "🎤";
+      syncActivity("");
       try {
         state.mediaRecorder.stop();
       } catch (e) {}
@@ -582,10 +711,10 @@
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/mp4")
+      const mimeType = MediaRecorder.isTypeSupported("audio/mp4")
         ? "audio/mp4"
+        : MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
         : "";
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType: mimeType }) : new MediaRecorder(stream);
 
@@ -596,6 +725,7 @@
 
       voiceBtn.classList.add("recording");
       voiceBtn.textContent = "⏹";
+      syncActivity("recording_audio");
 
       recorder.ondataavailable = function (event) {
         if (event.data && event.data.size > 0) state.audioChunks.push(event.data);
@@ -606,12 +736,13 @@
           t.stop();
         });
         const durationSec = (Date.now() - state.recordStartTime) / 1000;
-        const blob = new Blob(state.audioChunks, { type: recorder.mimeType || "audio/webm" });
+        const blob = new Blob(state.audioChunks, { type: recorder.mimeType || "audio/mp4" });
         const reader = new FileReader();
         reader.onloadend = function () {
           const voicePayload = {
             audioUrl: reader.result,
             durationSec: durationSec,
+            senderId: getMyId(),
             outgoing: true,
             time: formatTime(),
             replyTo: state.replyTo,
@@ -635,6 +766,7 @@
       state.isRecording = false;
       voiceBtn.classList.remove("recording");
       voiceBtn.textContent = "🎤";
+      syncActivity("");
       alert("Autorisez l'accès au micro dans les paramètres du navigateur.");
     }
   }
@@ -680,6 +812,7 @@
         meta.className = "msg-meta";
         meta.textContent = formatTime() + " ✓✓";
         bubble.appendChild(meta);
+        bubble.appendChild(buildActionBar(true, true));
         messagesList.appendChild(bubble);
         scrollToBottom();
       };
@@ -693,149 +826,526 @@
     }, 3000);
   }
 
-  function closeCallModal() {
-    const { modal } = getEls();
-    if (state.activeStream) {
-      state.activeStream.getTracks().forEach(function (t) {
-        t.stop();
-      });
-      state.activeStream = null;
+  /* === APPEL PLEIN ÉCRAN + SONNERIE === */
+  function stopRingTone() {
+    if (state.ringTimer) {
+      clearInterval(state.ringTimer);
+      state.ringTimer = null;
     }
-    if (modal) modal.style.display = "none";
+    if (state.audioCtx) {
+      try {
+        state.audioCtx.close();
+      } catch (e) {}
+      state.audioCtx = null;
+    }
   }
 
-  async function startMediaCall(withVideo) {
-    const { modal, modalTitle, modalBody, modalActions, peerName } = getEls();
+  function playRingTone() {
+    stopRingTone();
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      const ctx = new AudioContextClass();
+      state.audioCtx = ctx;
+
+      function ringPulse() {
+        if (!state.audioCtx) return;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+        osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.46);
+      }
+
+      ringPulse();
+      state.ringTimer = setInterval(ringPulse, 1600);
+    } catch (e) {}
+  }
+
+  function closeFullscreenCall() {
+    stopRingTone();
+    if (state.activeCallStream) {
+      state.activeCallStream.getTracks().forEach(function (t) {
+        t.stop();
+      });
+      state.activeCallStream = null;
+    }
+    const overlay = document.getElementById("amFullscreenCallOverlay");
+    if (overlay) overlay.remove();
+  }
+
+  async function launchFullscreenCall(withVideo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      alert("Les appels média ne sont pas supportés sur cet appareil.");
+      alert("Les appels ne sont pas disponibles sur cet appareil.");
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: Boolean(withVideo) });
-      state.activeStream = stream;
-      const target = (peerName && peerName.textContent) || "Africa Messenger";
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: Boolean(withVideo)
+      });
+      closeFullscreenCall();
+      state.activeCallStream = stream;
 
-      if (modal && modalTitle && modalBody && modalActions) {
-        modalTitle.textContent = (withVideo ? "Appel vidéo" : "Appel audio") + " — " + target;
-        modalBody.innerHTML = "";
+      const { peerName } = getEls();
+      const contactTitle = (peerName && peerName.textContent.trim()) || "Contact";
 
-        const p = document.createElement("p");
-        p.textContent = "Flux média actif. Appuyez sur Raccrocher pour fermer.";
-        p.style.cssText = "margin:0 0 10px;font-size:13px;color:#667781;";
-        modalBody.appendChild(p);
+      const overlay = document.createElement("div");
+      overlay.id = "amFullscreenCallOverlay";
 
-        if (withVideo) {
-          const v = document.createElement("video");
-          v.autoplay = true;
-          v.playsInline = true;
-          v.muted = true;
-          v.srcObject = stream;
-          v.style.cssText = "width:100%;max-height:240px;border-radius:10px;background:#000;";
-          modalBody.appendChild(v);
-        }
+      if (withVideo) {
+        const vid = document.createElement("video");
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.muted = true;
+        vid.srcObject = stream;
+        overlay.appendChild(vid);
+      }
 
-        modalActions.innerHTML = "";
-        const hangBtn = document.createElement("button");
-        hangBtn.type = "button";
-        hangBtn.textContent = "Raccrocher";
-        hangBtn.style.cssText =
-          "background:#d93025;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;";
-        hangBtn.addEventListener("click", closeCallModal);
-        modalActions.appendChild(hangBtn);
-        modal.style.display = "flex";
+      const topBar = document.createElement("div");
+      topBar.className = "am-call-top";
+      topBar.style.cssText = "text-align:center;padding-top:16px;text-shadow:0 1px 6px rgba(0,0,0,0.75);";
+      topBar.innerHTML = `
+        <div style="font-size:22px;font-weight:700;">${contactTitle}</div>
+        <div style="font-size:14px;opacity:0.92;margin-top:4px;">Appel ${withVideo ? "vidéo" : "audio"} en cours... Sonnerie active</div>
+      `;
+
+      const bottomBar = document.createElement("div");
+      bottomBar.className = "am-call-bottom";
+      bottomBar.style.cssText = "display:flex;justify-content:center;gap:18px;padding-bottom:14px;";
+
+      const hangBtn = document.createElement("button");
+      hangBtn.type = "button";
+      hangBtn.textContent = "Terminer l'appel";
+      hangBtn.style.cssText =
+        "background:#d93025;color:#fff;border:none;padding:14px 24px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.4);";
+      hangBtn.addEventListener("click", closeFullscreenCall);
+
+      bottomBar.appendChild(hangBtn);
+      overlay.appendChild(topBar);
+      overlay.appendChild(bottomBar);
+      document.body.appendChild(overlay);
+
+      playRingTone();
+
+      if (typeof db !== "undefined" && db && typeof db.collection === "function") {
+        db.collection("calls")
+          .add({
+            from: getMyId() || "utilisateur",
+            target: state.activePeerId || contactTitle,
+            type: withVideo ? "video" : "audio",
+            status: "ringing",
+            createdAt: Date.now()
+          })
+          .catch(function () {});
       }
     } catch (e) {
-      alert("Impossible d'activer le micro ou la caméra.");
+      alert("Autorisez l'accès au micro et à la caméra pour lancer l'appel.");
     }
   }
 
-  function openQuickRepliesModal() {
-    const { modal, modalTitle, modalBody, modalActions, messageInput } = getEls();
+  /* === PROFILS, GROUPE & RÉPONSES RAPIDES === */
+  function openModalBox(titleText, buildBodyFn, buildActionsFn) {
+    const { modal, modalTitle, modalBody, modalActions } = getEls();
     if (!modal || !modalTitle || !modalBody || !modalActions) return;
-    modalTitle.textContent = "Réponses rapides Business";
+    modalTitle.textContent = titleText;
     modalBody.innerHTML = "";
-
-    state.quickReplies.forEach(function (phrase) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = phrase;
-      btn.style.cssText =
-        "display:block;width:100%;text-align:left;padding:9px 10px;margin-bottom:6px;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;font-size:13px;cursor:pointer;";
-      btn.addEventListener("click", function () {
-        if (messageInput) {
-          messageInput.value = phrase;
-          syncComposerButtons();
-          messageInput.focus();
-        }
-        modal.style.display = "none";
-      });
-      modalBody.appendChild(btn);
-    });
-
-    modalActions.innerHTML = `<button type="button" id="amCloseQRBtn" style="padding:7px 14px;border:none;border-radius:8px;background:#e9edef;font-weight:600;cursor:pointer;">Fermer</button>`;
-    modalActions.querySelector("#amCloseQRBtn").addEventListener("click", function () {
+    modalActions.innerHTML = "";
+    buildBodyFn(modalBody);
+    buildActionsFn(modalActions, function close() {
       modal.style.display = "none";
     });
     modal.style.display = "flex";
   }
 
+  function openMyProfileEditor() {
+    const session = getSession() || {};
+    const currentPhoto = localStorage.getItem(STORAGE_KEYS.myPhoto) || "";
+
+    openModalBox(
+      "Mon Profil & Photo",
+      function (body) {
+        body.innerHTML = `
+          <div style="text-align:center;margin-bottom:12px;">
+            <img id="amMyAvatarPreview" src="${currentPhoto}" alt="Avatar"
+              style="width:76px;height:76px;border-radius:50%;object-fit:cover;background:#128c7e;display:${currentPhoto ? "inline-block" : "none"};" />
+            <div style="margin-top:8px;">
+              <label style="display:inline-block;padding:6px 12px;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;">
+                📷 Choisir / Changer ma photo
+                <input id="amMyPhotoInput" type="file" accept="image/*" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Nom affiché</label>
+          <input id="amMyProfileName" type="text" value="${session.name || ""}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Actu / Statut</label>
+          <input id="amMyProfileBio" type="text" value="${session.bio || "Disponible sur Africa Messenger"}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;" />
+        `;
+        const fileInput = body.querySelector("#amMyPhotoInput");
+        const previewImg = body.querySelector("#amMyAvatarPreview");
+        if (fileInput) {
+          fileInput.addEventListener("change", function () {
+            const f = fileInput.files && fileInput.files[0];
+            if (!f) return;
+            resizeImageToDataUrl(f, 320, function (dataUrl) {
+              previewImg.src = dataUrl;
+              previewImg.style.display = "inline-block";
+              previewImg.dataset.newPhoto = dataUrl;
+            });
+          });
+        }
+      },
+      function (actions, close) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "Fermer";
+        cancelBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#e9edef;font-weight:600;cursor:pointer;";
+        cancelBtn.addEventListener("click", close);
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.textContent = "Enregistrer";
+        saveBtn.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+        saveBtn.addEventListener("click", function () {
+          const modalBody = document.getElementById("appModalBody");
+          const newName = (modalBody.querySelector("#amMyProfileName").value || "").trim();
+          const newBio = (modalBody.querySelector("#amMyProfileBio").value || "").trim();
+          const previewImg = modalBody.querySelector("#amMyAvatarPreview");
+          const photoData = (previewImg && previewImg.dataset.newPhoto) || currentPhoto;
+
+          if (photoData) localStorage.setItem(STORAGE_KEYS.myPhoto, photoData);
+          if (newName) session.name = newName;
+          session.bio = newBio;
+          saveSession(session);
+
+          if (session.phone && typeof db !== "undefined" && db) {
+            db.collection("users")
+              .doc(String(session.phone))
+              .set({ name: session.name, bio: newBio, photoUrl: photoData || "", updatedAt: Date.now() }, { merge: true })
+              .catch(function () {});
+          }
+          close();
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(saveBtn);
+      }
+    );
+  }
+
+  function openActiveChatOrGroupInspector() {
+    const { peerName, peerStatus } = getEls();
+    const currentTitle = (peerName && peerName.textContent.trim()) || "Africa Messenger";
+    const currentStatus = (peerStatus && peerStatus.textContent.trim()) || "En ligne";
+    const groupId = window.activeGroupId || "";
+    const peerId = state.activePeerId || window.activePeerId || "";
+
+    openModalBox(
+      "Mon Profil & Photo",
+      function (body) {
+        body.innerHTML = `
+          <div style="text-align:center;margin-bottom:12px;">
+            <img id="amMyAvatarPreview" src="${currentPhoto}" alt="Avatar"
+              style="width:76px;height:76px;border-radius:50%;object-fit:cover;background:#128c7e;display:${currentPhoto ? "inline-block" : "none"};" />
+            <div style="margin-top:8px;">
+              <label style="display:inline-block;padding:6px 12px;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;">
+                📷 Choisir / Changer ma photo
+                <input id="amMyPhotoInput" type="file" accept="image/*" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Nom affiché</label>
+          <input id="amMyProfileName" type="text" value="${session.name || ""}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Actu / Statut</label>
+          <input id="amMyProfileBio" type="text" value="${session.bio || "Disponible sur Africa Messenger"}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;" />
+        `;
+        const fileInput = body.querySelector("#amMyPhotoInput");
+        const previewImg = body.querySelector("#amMyAvatarPreview");
+        if (fileInput) {
+          fileInput.addEventListener("change", function () {
+            const f = fileInput.files && fileInput.files[0];
+            if (!f) return;
+            resizeImageToDataUrl(f, 320, function (dataUrl) {
+              previewImg.src = dataUrl;
+              previewImg.style.display = "inline-block";
+              previewImg.dataset.newPhoto = dataUrl;
+            });
+          });
+        }
+      },
+      function (actions, close) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "Fermer";
+        cancelBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#e9edef;font-weight:600;cursor:pointer;";
+        cancelBtn.addEventListener("click", close);
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.textContent = "Enregistrer";
+        saveBtn.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+        saveBtn.addEventListener("click", function () {
+          const modalBody = document.getElementById("appModalBody");
+          const newName = (modalBody.querySelector("#amMyProfileName").value || "").trim();
+          const newBio = (modalBody.querySelector("#amMyProfileBio").value || "").trim();
+          const previewImg = modalBody.querySelector("#amMyAvatarPreview");
+          const photoData = (previewImg && previewImg.dataset.newPhoto) || currentPhoto;
+
+          if (photoData) localStorage.setItem(STORAGE_KEYS.myPhoto, photoData);
+          if (newName) session.name = newName;
+          session.bio = newBio;
+          saveSession(session);
+
+          if (session.phone && typeof db !== "undefined" && db) {
+            db.collection("users")
+              .doc(String(session.phone))
+              .set({ name: session.name, bio: newBio, photoUrl: photoData || "", updatedAt: Date.now() }, { merge: true })
+              .catch(function () {});
+          }
+          close();
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(saveBtn);
+      }
+    );
+  }
+
+  function openActiveChatOrGroupInspector() {
+    const { peerName, peerStatus } = getEls();
+    const currentTitle = (peerName && peerName.textContent.trim()) || "Africa Messenger";
+    const currentStatus = (peerStatus && peerStatus.textContent.trim()) || "En ligne";
+    const groupId = window.activeGroupId || "";
+    const peerId = state.activePeerId || window.activePeerId || "";
+
+    openModalBox(
+      groupId ? "Administration du Groupe / Projet" : "Profil du contact",
+      function (body) {
+        const storedGroupPhoto = groupId ? localStorage.getItem("amGroupPhoto_" + groupId) || "" : "";
+        body.innerHTML = `
+          <div style="text-align:center;margin-bottom:10px;">
+            <img id="amPeerModalAvatar" src="${storedGroupPhoto}" alt=""
+              style="width:72px;height:72px;border-radius:50%;object-fit:cover;background:#128c7e;display:${storedGroupPhoto ? "inline-block" : "none"};" />
+            <div style="font-size:17px;font-weight:700;margin-top:6px;">${currentTitle}</div>
+            <div style="font-size:12px;color:#667781;">${peerId || currentStatus}</div>
+          </div>
+          ${
+            groupId
+              ? `
+            <div style="border-top:1px solid #e9edef;padding-top:10px;margin-top:8px;">
+              <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Photo du groupe / projet</label>
+              <input id="amGroupPhotoInput" type="file" accept="image/*" style="margin-bottom:10px;font-size:12px;" />
+
+              <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Modifier le nom du groupe / projet</label>
+              <input id="amGroupNameInput" type="text" value="${currentTitle}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:10px;" />
+
+              <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Ajouter un membre (numéro ou identifiant)</label>
+              <div style="display:flex;gap:6px;">
+                <input id="amAddMemberInput" type="text" placeholder="Ex. +22990000000" style="flex:1;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;" />
+                <button type="button" id="amAddMemberBtn" style="padding:8px 12px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;">+ Ajouter</button>
+              </div>
+              <div id="amGroupFeedback" style="font-size:12px;color:#128c7e;margin-top:6px;"></div>
+            </div>
+          `
+              : `
+            <p style="font-size:13px;color:#667781;text-align:center;margin:8px 0 0;">
+              Discussion sécurisée sur Africa Messenger.
+            </p>
+          `
+          }
+        `;
+
+        if (groupId) {
+          const photoInput = body.querySelector("#amGroupPhotoInput");
+          const avatarImg = body.querySelector("#amPeerModalAvatar");
+          const addBtn = body.querySelector("#amAddMemberBtn");
+          const memberInput = body.querySelector("#amAddMemberInput");
+          const feedback = body.querySelector("#amGroupFeedback");
+
+          if (photoInput) {
+            photoInput.addEventListener("change", function () {
+              const f = photoInput.files && photoInput.files[0];
+              if (!f) return;
+              resizeImageToDataUrl(f, 320, function (dataUrl) {
+                avatarImg.src = dataUrl;
+                avatarImg.style.display = "inline-block";
+                avatarImg.dataset.newPhoto = dataUrl;
+              });
+            });
+          }
+
+          if (addBtn && memberInput) {
+            addBtn.addEventListener("click", function () {
+              const newMember = memberInput.value.trim();
+              if (!newMember) return;
+              if (typeof db !== "undefined" && db && window.firebase && firebase.firestore) {
+                db.collection("groups")
+                  .doc(String(groupId))
+                  .set(
+                    {
+                      members: firebase.firestore.FieldValue.arrayUnion(newMember),
+                      updatedAt: Date.now()
+                    },
+                    { merge: true }
+                  )
+                  .then(function () {
+                    feedback.textContent = "Membre " + newMember + " ajouté au groupe.";
+                    memberInput.value = "";
+                  })
+                  .catch(function () {
+                    feedback.textContent = "Impossible d'ajouter ce membre pour le moment.";
+                  });
+              }
+            });
+          }
+        }
+      },
+      function (actions, close) {
+        const myProfBtn = document.createElement("button");
+        myProfBtn.type = "button";
+        myProfBtn.textContent = "Mon Profil";
+        myProfBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#f0f2f5;font-weight:600;cursor:pointer;margin-right:auto;";
+        myProfBtn.addEventListener("click", openMyProfileEditor);
+        actions.appendChild(myProfBtn);
+
+        if (groupId) {
+          const saveGroupBtn = document.createElement("button");
+          saveGroupBtn.type = "button";
+          saveGroupBtn.textContent = "Enregistrer";
+          saveGroupBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+          saveGroupBtn.addEventListener("click", function () {
+            const modalBody = document.getElementById("appModalBody");
+            const newGroupName = (modalBody.querySelector("#amGroupNameInput").value || "").trim();
+            const avatarImg = modalBody.querySelector("#amPeerModalAvatar");
+            const newPhoto = avatarImg && avatarImg.dataset.newPhoto;
+
+            if (newPhoto) localStorage.setItem("amGroupPhoto_" + groupId, newPhoto);
+            if (newGroupName && peerName) peerName.textContent = newGroupName;
+
+            if (typeof db !== "undefined" && db) {
+              const payload = { updatedAt: Date.now() };
+              if (newGroupName) payload.name = newGroupName;
+              if (newPhoto) payload.photoUrl = newPhoto;
+              db.collection("groups").doc(String(groupId)).set(payload, { merge: true }).catch(function () {});
+            }
+            close();
+          });
+          actions.appendChild(saveGroupBtn);
+        }
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "Fermer";
+        closeBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#e9edef;font-weight:600;cursor:pointer;";
+        closeBtn.addEventListener("click", close);
+        actions.appendChild(closeBtn);
+      }
+    );
+  }
+
+  function openQuickRepliesModal() {
+    const { messageInput } = getEls();
+    openModalBox(
+      "Réponses rapides Business",
+      function (body) {
+        state.quickReplies.forEach(function (phrase) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = phrase;
+          btn.style.cssText =
+            "display:block;width:100%;text-align:left;padding:9px 10px;margin-bottom:6px;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;font-size:13px;cursor:pointer;";
+          btn.addEventListener("click", function () {
+            if (messageInput) {
+              messageInput.value = phrase;
+              syncComposerButtons();
+              messageInput.focus();
+            }
+            const modal = document.getElementById("appModal");
+            if (modal) modal.style.display = "none";
+          });
+          body.appendChild(btn);
+        });
+      },
+      function (actions, close) {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "Fermer";
+        closeBtn.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#e9edef;font-weight:600;cursor:pointer;";
+        closeBtn.addEventListener("click", close);
+        actions.appendChild(closeBtn);
+      }
+    );
+  }
+
   function openBusinessModal() {
-    const { modal, modalTitle, modalBody, modalActions, peerName } = getEls();
-    if (!modal || !modalTitle || !modalBody || !modalActions) return;
+    const { peerName } = getEls();
     const biz = getBusinessProfile();
     const sess = getSession() || {};
 
-    modalTitle.textContent = "Africa Messenger — Profil Business";
-    modalBody.innerHTML = `
-      <div style="font-size:12px;color:#667781;margin-bottom:10px;">
-        Compte : <strong>${sess.name || "Utilisateur"}</strong> (${sess.phone || "Non défini"})
-      </div>
-      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Nom Business</label>
-      <input id="amBizName" type="text" value="${biz.brandName}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
-      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Horaires</label>
-      <input id="amBizHours" type="text" value="${biz.hours}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
-      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Présentation</label>
-      <textarea id="amBizBio" rows="2" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;">${biz.bio}</textarea>
-    `;
+    openModalBox(
+      "Africa Messenger — Espace Business",
+      function (body) {
+        body.innerHTML = `
+          <div style="font-size:12px;color:#667781;margin-bottom:10px;">
+            Compte : <strong>${sess.name || "Utilisateur"}</strong> (${sess.phone || "Non défini"})
+          </div>
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Nom Business</label>
+          <input id="amBizName" type="text" value="${biz.brandName}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Horaires</label>
+          <input id="amBizHours" type="text" value="${biz.hours}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Présentation</label>
+          <textarea id="amBizBio" rows="2" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;">${biz.bio}</textarea>
+        `;
+      },
+      function (actions, close) {
+        const switchBtn = document.createElement("button");
+        switchBtn.type = "button";
+        switchBtn.textContent = "Changer compte";
+        switchBtn.style.cssText = "padding:7px 12px;border:none;border-radius:8px;background:#fdecea;color:#d93025;font-weight:600;cursor:pointer;margin-right:auto;";
+        switchBtn.addEventListener("click", function () {
+          localStorage.removeItem(STORAGE_KEYS.session);
+          close();
+          window.location.reload();
+        });
 
-    modalActions.innerHTML = `
-      <button type="button" id="amSwitchAccBtn" style="padding:7px 12px;border:none;border-radius:8px;background:#fdecea;color:#d93025;font-weight:600;cursor:pointer;margin-right:auto;">Changer</button>
-      <button type="button" id="amSaveBizBtn" style="padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;">Enregistrer</button>
-    `;
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.textContent = "Enregistrer";
+        saveBtn.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+        saveBtn.addEventListener("click", function () {
+          const modalBody = document.getElementById("appModalBody");
+          const updated = {
+            brandName: (modalBody.querySelector("#amBizName").value || "").trim() || "Africa Messenger",
+            hours: (modalBody.querySelector("#amBizHours").value || "").trim(),
+            bio: (modalBody.querySelector("#amBizBio").value || "").trim()
+          };
+          localStorage.setItem(STORAGE_KEYS.businessProfile, JSON.stringify(updated));
+          if (peerName) peerName.textContent = updated.brandName;
+          close();
+        });
 
-    modalActions.querySelector("#amSaveBizBtn").addEventListener("click", function () {
-      const updated = {
-        brandName: (modalBody.querySelector("#amBizName").value || "").trim() || "Africa Messenger",
-        hours: (modalBody.querySelector("#amBizHours").value || "").trim(),
-        bio: (modalBody.querySelector("#amBizBio").value || "").trim()
-      };
-      localStorage.setItem(STORAGE_KEYS.businessProfile, JSON.stringify(updated));
-      if (peerName) peerName.textContent = updated.brandName;
-      modal.style.display = "none";
-    });
-
-    modalActions.querySelector("#amSwitchAccBtn").addEventListener("click", function () {
-      localStorage.removeItem(STORAGE_KEYS.session);
-      modal.style.display = "none";
-      window.location.reload();
-    });
-
-    modal.style.display = "flex";
+        actions.appendChild(switchBtn);
+        actions.appendChild(saveBtn);
+      }
+    );
   }
 
   function mountHeaderAndFilterBar() {
     const { headerActions, chatMain } = getEls();
     if (headerActions && !headerActions.dataset.ready) {
       headerActions.dataset.ready = "1";
-
-      const buttons = [
-        { label: "📞", title: "Appel audio", fn: function () { startMediaCall(false); } },
-        { label: "📹", title: "Appel vidéo", fn: function () { startMediaCall(true); } },
+      [
+        { label: "📞", title: "Appel audio", fn: function () { launchFullscreenCall(false); } },
+        { label: "📹", title: "Appel vidéo", fn: function () { launchFullscreenCall(true); } },
         { label: "⚡", title: "Réponses rapides", fn: openQuickRepliesModal },
-        { label: "🏪", title: "Profil Business", fn: openBusinessModal }
-      ];
-
-      buttons.forEach(function (cfg) {
+        { label: "🏪", title: "Espace Business", fn: openBusinessModal }
+      ].forEach(function (cfg) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "icon-btn";
@@ -847,11 +1357,20 @@
       });
     }
 
+    const headerLeft = document.querySelector(".chat-header-left");
+    if (headerLeft && !headerLeft.dataset.profileBound) {
+      headerLeft.dataset.profileBound = "1";
+      headerLeft.addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest("#backBtn")) return;
+        openActiveChatOrGroupInspector();
+      });
+    }
+
     if (chatMain && !document.getElementById("amFilterBar")) {
       const bar = document.createElement("div");
       bar.id = "amFilterBar";
       bar.style.cssText =
-        "display:flex;align-items:center;gap:6px;padding:6px 10px;background:#f0f2f5;border-bottom:1px solid #e9edef;flex-shrink:0;";
+        "display:flex;align-items:center;gap:6px;padding:6px 10px;background:#f0f2f5;border-bottom:1px solid #e9edef;";
       bar.innerHTML = `
         <input id="amSearchInput" type="search" placeholder="Rechercher..."
           style="flex:1;min-width:110px;padding:6px 10px;border:1px solid #d1d7db;border-radius:16px;font-size:12px;background:#fff;" />
@@ -901,17 +1420,20 @@
     }
   }
 
-  function bindEvents() {
+  function bindAllEvents() {
     const { messageInput, sendBtn, voiceBtn, attachBtn, cancelReplyBtn } = getEls();
 
     if (messageInput) {
       messageInput.addEventListener("input", function () {
         syncComposerButtons();
-        notifyTypingStatus(messageInput.value.trim().length > 0);
+        syncActivity(messageInput.value.trim().length > 0 ? "typing" : "");
         clearTimeout(state.typingTimer);
         state.typingTimer = setTimeout(function () {
-          notifyTypingStatus(false);
+          syncActivity("");
         }, 1800);
+      });
+      messageInput.addEventListener("blur", function () {
+        syncActivity("");
       });
       messageInput.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -926,46 +1448,87 @@
     if (attachBtn) attachBtn.addEventListener("click", openMediaPicker);
     if (cancelReplyBtn) cancelReplyBtn.addEventListener("click", clearComposerContext);
 
+    /* Appui long (tactile) et clic droit (ordinateur) */
+    document.addEventListener("touchstart", function (ev) {
+      const bubble = ev.target && ev.target.closest(".msg-bubble, .message-item, .chat-message");
+      if (!bubble) return;
+      clearTimeout(state.longPressTimer);
+      state.longPressTimer = setTimeout(function () {
+        openBubbleMenu(bubble);
+      }, 480);
+    }, { passive: true });
+
+    document.addEventListener("touchend", function () {
+      clearTimeout(state.longPressTimer);
+    }, { passive: true });
+
+    document.addEventListener("touchmove", function () {
+      clearTimeout(state.longPressTimer);
+    }, { passive: true });
+
+    document.addEventListener("contextmenu", function (ev) {
+      const bubble = ev.target && ev.target.closest(".msg-bubble, .message-item, .chat-message");
+      if (!bubble) return;
+      ev.preventDefault();
+      openBubbleMenu(bubble);
+    });
+
     document.addEventListener("click", function (ev) {
       const btn = ev.target && ev.target.closest(".msg-action-btn, .reply-btn, .edit-btn, .delete-btn, [data-action]");
-      if (!btn) return;
-      const action = (btn.dataset.action || btn.textContent || "").trim().toLowerCase();
-      const bubble = btn.closest(".msg-bubble, .message-item, .chat-message");
-      if (!bubble) return;
+      if (btn) {
+        const action = (btn.dataset.action || btn.textContent || "").trim().toLowerCase();
+        const bubble = btn.closest(".msg-bubble, .message-item, .chat-message");
+        if (!bubble) return;
 
-      const msgId = bubble.dataset.msgId || bubble.dataset.id || "";
-      const textNode = bubble.querySelector(".msg-text, .message-text");
-      const currentText = textNode ? textNode.textContent.trim() : "";
+        const msgId = bubble.dataset.msgId || bubble.dataset.id || "";
+        const textNode = bubble.querySelector(".msg-text, .message-text");
+        const currentText = textNode ? textNode.textContent.trim() : "";
 
-      if (action === "reply" || action === "répondre") {
-        setReplyContext(msgId, bubble.dataset.senderName || "Contact", currentText);
-      } else if (action === "edit" || action === "modifier") {
-        if (!bubble.querySelector("audio")) setEditContext(bubble, msgId, currentText);
-      } else if (action === "delete" || action === "supprimer") {
-        if (!window.confirm("Supprimer ce message ?")) return;
-        if (msgId && typeof db !== "undefined" && db) {
-          db.collection("messages").doc(String(msgId)).delete().catch(function () {});
+        if (action === "reply" || action === "répondre") {
+          setReplyContext(msgId, bubble.dataset.senderName || "Contact", currentText);
+          bubble.classList.remove("am-menu-open");
+        } else if (action === "edit" || action === "modifier") {
+          if (!bubble.querySelector("audio")) setEditContext(bubble, msgId, currentText);
+        } else if (action === "delete" || action === "supprimer") {
+          if (!window.confirm("Supprimer ce message pour tout le monde ?")) return;
+          if (msgId && typeof db !== "undefined" && db) {
+            db.collection("messages")
+              .doc(String(msgId))
+              .set({ deleted: true, text: "" }, { merge: true })
+              .catch(function () {});
+            db.collection("messages")
+              .doc(String(msgId))
+              .delete()
+              .catch(function () {});
+          }
+          bubble.remove();
         }
-        bubble.remove();
+        return;
+      }
+
+      if (!ev.target || !ev.target.closest(".msg-actions, .message-actions")) {
+        document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
+          el.classList.remove("am-menu-open");
+        });
       }
     });
 
     const obs = new MutationObserver(function (mutations) {
       mutations.forEach(function (m) {
         m.addedNodes.forEach(function (node) {
-          if (node && node.nodeType === 1) upgradeExistingBubbles(node);
+          if (node && node.nodeType === 1) normalizeAllBubbles(node);
         });
       });
     });
 
     if (document.body) {
-      upgradeExistingBubbles(document.body);
+      normalizeAllBubbles(document.body);
       obs.observe(document.body, { childList: true, subtree: true });
     }
 
     window.addEventListener("beforeunload", function () {
-      notifyTypingStatus(false);
-      closeCallModal();
+      syncActivity("");
+      closeFullscreenCall();
     });
 
     window.africaMessengerSetPeer = watchPeerPresence;
@@ -974,8 +1537,9 @@
   function boot() {
     mountOnboardingOverlay();
     mountHeaderAndFilterBar();
-    upgradeExistingBubbles(document.body);
-    bindEvents();
+    normalizeAllBubbles(document.body);
+    listenRemoteMessageUpdates();
+    bindAllEvents();
     syncComposerButtons();
   }
 
