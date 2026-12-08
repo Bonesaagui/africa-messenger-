@@ -16,7 +16,8 @@
       <div class="chat-header-left">
         <button type="button" id="backBtn" class="icon-btn" aria-label="Retour">←</button>
         <div class="avatar-wrap" aria-hidden="true">
-          <svg class="africa-am-logo" viewBox="0 0 120 120" width="38" height="38" xmlns="http://www.w3.org/2000/svg">
+          <img id="peerAvatarImg" src="" alt="" class="peer-avatar-img" style="display:none;" />
+          <svg id="peerAvatarSvg" class="africa-am-logo" viewBox="0 0 120 120" width="40" height="40" xmlns="http://www.w3.org/2000/svg">
             <circle cx="60" cy="60" r="58" fill="#128c7e" />
             <path
               d="M44 22 L66 20 L78 30 L88 46 L82 64 L70 82 L58 100 L50 96 L52 76 L38 62 L32 44 Z"
@@ -43,7 +44,7 @@
       <div id="chatHeaderActions" class="chat-header-actions"></div>
     </header>
 
-    <!-- Zone de messages défilante -->
+    <!-- Zone de messages uniquement défilante -->
     <main id="chatMain" class="chat-main">
       <div id="messagesList" class="messages-list" role="log" aria-live="polite"></div>
     </main>
@@ -74,7 +75,7 @@
     </footer>
   </div>
 
-  <!-- Modale légère -->
+  <!-- Modale profil / groupe / réponses rapides -->
   <div id="appModal" class="app-modal" style="display:none;" role="dialog" aria-modal="true">
     <div class="app-modal-card">
       <h3 id="appModalTitle" class="app-modal-title">Action</h3>
@@ -83,8 +84,8 @@
     </div>
   </div>
 
-  <!-- Si vous utilisez Firebase SDK global, placez votre initialisation avant ./app.js -->
+  <!-- Insérez ici vos scripts Firebase SDK + initialisation `db` si utilisés -->
   <script src="./app.js" defer></script>
 </body>
-</html>
-
+  </html>
+  
