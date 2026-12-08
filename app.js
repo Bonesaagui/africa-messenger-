@@ -2396,4 +2396,621 @@
     mountOverflowButtons();
   }
 })();
-    
+/* === FORCE GROS BOUTON VERT + , 4 ONGLETS & ÉCRANS AFRICA MESSENGER (CAPTURES RÉFÉRENCE) === */
+(function forceAfricaMessengerReferenceUI() {
+  "use strict";
+
+  const STORE = {
+    contacts: "amExactContactsV1",
+    groups: "amExactGroupsV1",
+    chats: "amExactChatsV1"
+  };
+
+  function loadArr(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveArr(key, arr) {
+    try {
+      localStorage.setItem(key, JSON.stringify(arr));
+    } catch (e) {}
+  }
+
+  function nowHM() {
+    const d = new Date();
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function ensureModalBox() {
+    let modal = document.getElementById("appModal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "appModal";
+      modal.style.cssText =
+        "position:fixed;inset:0;background:rgba(11,20,26,0.58);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10050;";
+      modal.innerHTML = `
+        <div style="width:100%;max-width:410px;background:#ffffff;border-radius:22px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.28);max-height:88dvh;overflow-y:auto;">
+          <h3 id="appModalTitle" style="margin:0 0 8px;font-size:18px;color:#111b21;"></h3>
+          <div id="appModalBody"></div>
+          <div id="appModalActions" style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;"></div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+    return {
+      modal: modal,
+      title: modal.querySelector("#appModalTitle") || document.getElementById("appModalTitle"),
+      body: modal.querySelector("#appModalBody") || document.getElementById("appModalBody"),
+      actions: modal.querySelector("#appModalActions") || document.getElementById("appModalActions")
+    };
+  }
+
+  function openRefModal(titleText, htmlBody, setupFn) {
+    const { modal, title, body, actions } = ensureModalBox();
+    if (!modal || !title || !body || !actions) return;
+
+    title.textContent = titleText;
+    body.innerHTML = htmlBody;
+    actions.innerHTML = "";
+    modal.style.display = "flex";
+
+    const close = function () {
+      modal.style.display = "none";
+    };
+
+    if (typeof setupFn === "function") {
+      setupFn(body, actions, close);
+    }
+  }
+
+  function openChatWithContact(name, phone) {
+    const cleanPhone = String(phone || "").replace(/\s+/g, "").trim();
+    const cleanName = String(name || cleanPhone).trim();
+    if (!cleanPhone) return;
+
+    const contacts = loadArr(STORE.contacts);
+    if (!contacts.some(function (c) { return c.phone === cleanPhone; })) {
+      contacts.unshift({ id: cleanPhone, name: cleanName, phone: cleanPhone, source: "Africa Messenger" });
+      saveArr(STORE.contacts, contacts);
+    }
+
+    const chats = loadArr(STORE.chats).filter(function (ch) { return ch.id !== cleanPhone; });
+    chats.unshift({
+      id: cleanPhone,
+      name: cleanName,
+      phone: cleanPhone,
+      lastMessage: "Nouvelle discussion",
+      time: nowHM(),
+      isGroup: false
+    });
+    saveArr(STORE.chats, chats);
+
+    window.activePeerId = cleanPhone;
+    window.activeGroupId = "";
+
+    const peerNameEl = document.getElementById("peerName");
+    const peerStatusEl = document.getElementById("peerStatus");
+    if (peerNameEl) peerNameEl.textContent = cleanName;
+    if (peerStatusEl) peerStatusEl.textContent = cleanPhone;
+
+    if (typeof window.africaMessengerSetPeer === "function") {
+      window.africaMessengerSetPeer(cleanPhone);
+    }
+
+    showScreenTab("chats");
+  }
+
+  function openNewContactModal() {
+    openRefModal(
+      "Nouveau contact",
+      `
+      <p style="margin:0 0 12px;font-size:13px;color:#667781;line-height:1.4;">
+        Saisissez le nom et le numéro du contact pour l'enregistrer et démarrer la discussion immédiatement.
+      </p>
+      <label style="display:block;font-size:13px;font-weight:700;color:#111b21;margin-bottom:5px;">Nom du contact</label>
+      <input id="amRefContactName" type="text" placeholder="Ex. Kofi Mensah"
+        style="width:100%;padding:11px 12px;border:1.5px solid #25d366;border-radius:12px;font-size:15px;margin-bottom:12px;box-sizing:border-box;" />
+      <label style="display:block;font-size:13px;font-weight:700;color:#111b21;margin-bottom:5px;">Numéro de téléphone (format international)</label>
+      <input id="amRefContactPhone" type="tel" placeholder="+229 01 90 00 00 00"
+        style="width:100%;padding:11px 12px;border:1px solid #d1d7db;border-radius:12px;font-size:15px;box-sizing:border-box;" />
+      `,
+      function (body, actions, close) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "Annuler";
+        cancelBtn.style.cssText =
+          "padding:9px 16px;border:none;border-radius:20px;background:transparent;color:#128c7e;font-size:14px;font-weight:700;cursor:pointer;";
+        cancelBtn.addEventListener("click", close);
+
+        const discussBtn = document.createElement("button");
+        discussBtn.type = "button";
+        discussBtn.textContent = "Discuter";
+        discussBtn.style.cssText =
+          "padding:9px 20px;border:none;border-radius:20px;background:#25d366;color:#0b141a;font-size:14px;font-weight:700;cursor:pointer;";
+        discussBtn.addEventListener("click", function () {
+          const nVal = (body.querySelector("#amRefContactName").value || "").trim();
+          const pVal = (body.querySelector("#amRefContactPhone").value || "").trim();
+          if (!pVal) return;
+          close();
+          openChatWithContact(nVal || pVal, pVal);
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(discussBtn);
+      }
+    );
+  }
+
+  function openNewGroupModal() {
+    const contacts = loadArr(STORE.contacts);
+    const checksHtml = contacts.length
+      ? contacts
+          .map(function (c, idx) {
+            return `
+            <label style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #f0f2f5;font-size:14px;cursor:pointer;">
+              <input type="checkbox" class="am-ref-grp-chk" value="${c.phone}" id="amRefGrpChk_${idx}" style="width:17px;height:17px;" />
+              <span>${c.name || c.phone} (${c.phone})</span>
+            </label>
+          `;
+          })
+          .join("")
+      : `<div style="font-size:13px;color:#667781;padding:8px 4px;">Ajoutez un numéro supplémentaire ci-dessus ou ajoutez des contacts.</div>`;
+
+    openRefModal(
+      "Nouveau groupe",
+      `
+      <p style="margin:0 0 12px;font-size:13px;color:#667781;line-height:1.4;">
+        Donnez un nom au groupe et sélectionnez les contacts à ajouter.
+      </p>
+      <label style="display:block;font-size:13px;font-weight:700;color:#111b21;margin-bottom:5px;">Nom du groupe</label>
+      <input id="amRefGroupName" type="text" placeholder="Ex. Famille, Commerce, Équipe..."
+        style="width:100%;padding:11px 12px;border:1.5px solid #25d366;border-radius:12px;font-size:15px;margin-bottom:12px;box-sizing:border-box;" />
+      <label style="display:block;font-size:13px;font-weight:700;color:#111b21;margin-bottom:5px;">Ajouter un numéro supplémentaire (facultatif)</label>
+      <input id="amRefGroupExtra" type="tel" placeholder="+229 01 90 00 00 00"
+        style="width:100%;padding:11px 12px;border:1px solid #d1d7db;border-radius:12px;font-size:15px;margin-bottom:12px;box-sizing:border-box;" />
+      <label style="display:block;font-size:13px;font-weight:700;color:#111b21;margin-bottom:5px;">Sélectionner vos contacts :</label>
+      <div style="max-height:150px;overflow-y:auto;border:1px solid #e9edef;border-radius:12px;padding:4px 8px;">${checksHtml}</div>
+      `,
+      function (body, actions, close) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.textContent = "Annuler";
+        cancelBtn.style.cssText =
+          "padding:9px 16px;border:none;border-radius:20px;background:transparent;color:#128c7e;font-size:14px;font-weight:700;cursor:pointer;";
+        cancelBtn.addEventListener("click", close);
+
+        const createBtn = document.createElement("button");
+        createBtn.type = "button";
+        createBtn.textContent = "Créer le groupe";
+        createBtn.style.cssText =
+          "padding:9px 20px;border:none;border-radius:20px;background:#25d366;color:#0b141a;font-size:14px;font-weight:700;cursor:pointer;";
+        createBtn.addEventListener("click", function () {
+          const gName = (body.querySelector("#amRefGroupName").value || "").trim();
+          if (!gName) return;
+
+          const members = [];
+          body.querySelectorAll(".am-ref-grp-chk:checked").forEach(function (chk) {
+            if (chk.value && members.indexOf(chk.value) === -1) members.push(chk.value);
+          });
+          const extra = (body.querySelector("#amRefGroupExtra").value || "").replace(/\s+/g, "").trim();
+          if (extra && members.indexOf(extra) === -1) members.push(extra);
+
+          const groupId = "grp_" + Date.now();
+          const groups = loadArr(STORE.groups);
+          groups.unshift({ id: groupId, name: gName, members: members, createdAt: Date.now() });
+          saveArr(STORE.groups, groups);
+
+          const chats = loadArr(STORE.chats);
+          chats.unshift({
+            id: groupId,
+            name: gName,
+            lastMessage: (members.length || 1) + " membre(s)",
+            time: nowHM(),
+            isGroup: true
+          });
+          saveArr(STORE.chats, chats);
+
+          close();
+          window.activeGroupId = groupId;
+          window.activePeerId = "";
+          const peerNameEl = document.getElementById("peerName");
+          if (peerNameEl) peerNameEl.textContent = gName;
+          showScreenTab("chats");
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(createBtn);
+      }
+    );
+  }
+
+  function importPhoneOrVcfContacts() {
+    if (navigator.contacts && typeof navigator.contacts.select === "function") {
+      navigator.contacts
+        .select(["name", "tel"], { multiple: true })
+        .then(function (list) {
+          if (!list || !list.length) return;
+          const contacts = loadArr(STORE.contacts);
+          list.forEach(function (item) {
+            const cName = (item.name && item.name[0]) || "Contact";
+            const cPhone = ((item.tel && item.tel[0]) || "").replace(/\s+/g, "").trim();
+            if (cPhone && !contacts.some(function (c) { return c.phone === cPhone; })) {
+              contacts.unshift({ id: cPhone, name: cName, phone: cPhone, source: "Téléphone" });
+            }
+          });
+          saveArr(STORE.contacts, contacts);
+          showScreenTab("contacts");
+        })
+        .catch(function () {
+          pickVcfFile();
+        });
+      return;
+    }
+    pickVcfFile();
+  }
+
+  function pickVcfFile() {
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".vcf,text/vcard";
+    fileInput.style.display = "none";
+    fileInput.addEventListener("change", function () {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = function () {
+        const text = String(reader.result || "");
+        const lines = text.split(/\r?\n/);
+        let n = "";
+        let t = "";
+        const contacts = loadArr(STORE.contacts);
+
+        function saveCard() {
+          const clean = t.replace(/\s+/g, "").trim();
+          if (clean && !contacts.some(function (c) { return c.phone === clean; })) {
+            contacts.unshift({ id: clean, name: n || clean, phone: clean, source: ".vcf" });
+          }
+          n = "";
+          t = "";
+        }
+
+        lines.forEach(function (line) {
+          if (/^BEGIN:VCARD/i.test(line)) {
+            n = "";
+            t = "";
+          } else if (/^FN[:;]/i.test(line)) {
+            n = line.replace(/^FN[^:]*:/i, "").trim();
+          } else if (/^TEL[:;]/i.test(line)) {
+            t = line.replace(/^TEL[^:]*:/i, "").trim();
+          } else if (/^END:VCARD/i.test(line)) {
+            saveCard();
+          }
+        });
+
+        saveArr(STORE.contacts, contacts);
+        showScreenTab("contacts");
+      };
+      reader.readAsText(f);
+    });
+    document.body.appendChild(fileInput);
+    fileInput.click();
+    setTimeout(function () {
+      fileInput.remove();
+    }, 3000);
+  }
+
+  function ensureScreenContainer() {
+    let box = document.getElementById("amForceScreenView");
+    if (!box) {
+      box = document.createElement("section");
+      box.id = "amForceScreenView";
+      box.style.cssText =
+        "display:none;position:fixed;left:0;right:0;top:58px;bottom:56px;overflow-y:auto;background:#ffffff;z-index:28;padding:12px 14px 86px;";
+      document.body.appendChild(box);
+    }
+    return box;
+  }
+
+  function showScreenTab(tabName) {
+    const box = ensureScreenContainer();
+    const contacts = loadArr(STORE.contacts);
+    const groups = loadArr(STORE.groups);
+    const chats = loadArr(STORE.chats);
+
+    document.querySelectorAll("#amForceBottomBar button").forEach(function (btn) {
+      const active = btn.dataset.refTab === tabName;
+      btn.style.color = active ? "#075e54" : "#667781";
+      btn.style.fontWeight = active ? "700" : "600";
+    });
+
+    if (tabName === "chats") {
+      box.style.display = "none";
+      return;
+    }
+
+    box.style.display = "block";
+
+    if (tabName === "contacts") {
+      const listHtml = contacts.length
+        ? contacts
+            .map(function (c, i) {
+              const badge = (c.phone || "AM").replace(/\D/g, "").slice(-2) || "AM";
+              return `
+              <div data-open-ref-ct="${i}" style="display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid #f0f2f5;cursor:pointer;">
+                <span style="width:42px;height:42px;border-radius:50%;background:#f0f2f5;color:#111b21;font-weight:700;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${badge}</span>
+                <div>
+                  <div style="font-size:15px;font-weight:700;color:#111b21;">${c.name || c.phone}</div>
+                  <div style="font-size:12px;color:#667781;">${c.phone} • ${c.source || "Africa Messenger"}</div>
+                </div>
+              </div>
+            `;
+            })
+            .join("")
+        : `<div style="font-size:13px;color:#667781;padding:10px 0;">Aucun contact enregistré. Cliquez sur « Nouveau contact (Nom & Numéro) ».</div>`;
+
+      box.innerHTML = `
+        <div style="font-size:17px;font-weight:700;color:#111b21;">Sélectionner un contact</div>
+        <div style="font-size:12px;color:#667781;margin-bottom:14px;">${contacts.length} contact(s)</div>
+
+        <button type="button" id="amBtnNewGroupRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">👥+</span>
+          <span>Nouveau groupe</span>
+        </button>
+
+        <button type="button" id="amBtnNewContactRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">👤+</span>
+          <span>Nouveau contact (Nom & Numéro)</span>
+        </button>
+
+        <button type="button" id="amBtnPhoneContactsRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">📇</span>
+          <span>Contacts du téléphone (.vcf / Carnet)</span>
+        </button>
+
+        <div style="font-size:13px;font-weight:700;color:#667781;margin:16px 0 6px;">Contacts sur Africa Messenger & Téléphone</div>
+        <div>${listHtml}</div>
+      `;
+
+      box.querySelector("#amBtnNewGroupRef").addEventListener("click", openNewGroupModal);
+      box.querySelector("#amBtnNewContactRef").addEventListener("click", openNewContactModal);
+      box.querySelector("#amBtnPhoneContactsRef").addEventListener("click", importPhoneOrVcfContacts);
+      box.querySelectorAll("[data-open-ref-ct]").forEach(function (row) {
+        row.addEventListener("click", function () {
+          const ct = contacts[Number(row.dataset.openRefCt)];
+          if (ct) openChatWithContact(ct.name, ct.phone);
+        });
+      });
+    } else if (tabName === "groups") {
+      const grpHtml = groups.length
+        ? groups
+            .map(function (g) {
+              return `
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 4px;border-bottom:1px solid #f0f2f5;">
+                <div>
+                  <div style="font-size:15px;font-weight:700;">${g.name}</div>
+                  <div style="font-size:12px;color:#667781;">${(g.members && g.members.length) || 1} membre(s)</div>
+                </div>
+                <button type="button" data-ref-grp-open="${g.id}" style="padding:7px 14px;border:none;border-radius:16px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Ouvrir</button>
+              </div>
+            `;
+            })
+            .join("")
+        : `<div style="font-size:13px;color:#667781;">Aucun groupe créé.</div>`;
+
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <div style="font-size:17px;font-weight:700;">Groupes</div>
+          <button type="button" id="amRefCreateGrpBtn" style="padding:8px 14px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-size:13px;font-weight:700;cursor:pointer;">+ Nouveau groupe</button>
+        </div>
+        ${grpHtml}
+      `;
+      box.querySelector("#amRefCreateGrpBtn").addEventListener("click", openNewGroupModal);
+      box.querySelectorAll("[data-ref-grp-open]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const grp = groups.find(function (item) { return item.id === btn.dataset.refGrpOpen; });
+          if (grp) {
+            window.activeGroupId = grp.id;
+            const peerNameEl = document.getElementById("peerName");
+            if (peerNameEl) peerNameEl.textContent = grp.name;
+            showScreenTab("chats");
+          }
+        });
+      });
+    } else if (tabName === "tools") {
+      box.innerHTML = `
+        <div style="font-size:17px;font-weight:700;color:#111b21;">Sélectionner un contact</div>
+        <div style="font-size:12px;color:#667781;margin-bottom:14px;">${contacts.length} contact(s)</div>
+
+        <button type="button" id="amBtnNewGroupRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">👥+</span>
+          <span>Nouveau groupe</span>
+        </button>
+
+        <button type="button" id="amBtnNewContactRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">👤+</span>
+          <span>Nouveau contact (Nom & Numéro)</span>
+        </button>
+
+        <button type="button" id="amBtnPhoneContactsRef" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px 2px;border:none;background:#fff;font-size:15px;font-weight:600;color:#111b21;cursor:pointer;">
+          <span style="width:42px;height:42px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;">📇</span>
+          <span>Contacts du téléphone (.vcf / Carnet)</span>
+        </button>
+
+        <div style="font-size:13px;font-weight:700;color:#667781;margin:16px 0 6px;">Contacts sur Africa Messenger & Téléphone</div>
+        <div>${listHtml}</div>
+      `;
+
+      box.querySelector("#amBtnNewGroupRef").addEventListener("click", openNewGroupModal);
+      box.querySelector("#amBtnNewContactRef").addEventListener("click", openNewContactModal);
+      box.querySelector("#amBtnPhoneContactsRef").addEventListener("click", importPhoneOrVcfContacts);
+      box.querySelectorAll("[data-open-ref-ct]").forEach(function (row) {
+        row.addEventListener("click", function () {
+          const ct = contacts[Number(row.dataset.openRefCt)];
+          if (ct) openChatWithContact(ct.name, ct.phone);
+        });
+      });
+    } else if (tabName === "groups") {
+      const grpHtml = groups.length
+        ? groups
+            .map(function (g) {
+              return `
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 4px;border-bottom:1px solid #f0f2f5;">
+                <div>
+                  <div style="font-size:15px;font-weight:700;">${g.name}</div>
+                  <div style="font-size:12px;color:#667781;">${(g.members && g.members.length) || 1} membre(s)</div>
+                </div>
+                <button type="button" data-ref-grp-open="${g.id}" style="padding:7px 14px;border:none;border-radius:16px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Ouvrir</button>
+              </div>
+            `;
+            })
+            .join("")
+        : `<div style="font-size:13px;color:#667781;">Aucun groupe créé.</div>`;
+
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <div style="font-size:17px;font-weight:700;">Groupes</div>
+          <button type="button" id="amRefCreateGrpBtn" style="padding:8px 14px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-size:13px;font-weight:700;cursor:pointer;">+ Nouveau groupe</button>
+        </div>
+        ${grpHtml}
+      `;
+      box.querySelector("#amRefCreateGrpBtn").addEventListener("click", openNewGroupModal);
+      box.querySelectorAll("[data-ref-grp-open]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const grp = groups.find(function (item) { return item.id === btn.dataset.refGrpOpen; });
+          if (grp) {
+            window.activeGroupId = grp.id;
+            const peerNameEl = document.getElementById("peerName");
+            if (peerNameEl) peerNameEl.textContent = grp.name;
+            showScreenTab("chats");
+          }
+        });
+      });
+    } else if (tabName === "tools") {
+      box.innerHTML = `
+        <div style="font-size:17px;font-weight:700;margin-bottom:12px;">Outils & Compte</div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <button type="button" id="amRefToolNewContact" style="text-align:left;padding:12px;border:1px solid #e9edef;border-radius:12px;background:#f8f9fa;font-size:14px;font-weight:700;cursor:pointer;">👤 Nouveau contact (Nom & Numéro)</button>
+          <button type="button" id="amRefToolNewGroup" style="text-align:left;padding:12px;border:1px solid #e9edef;border-radius:12px;background:#f8f9fa;font-size:14px;font-weight:700;cursor:pointer;">👥 Nouveau groupe</button>
+          <button type="button" id="amRefToolVcf" style="text-align:left;padding:12px;border:1px solid #e9edef;border-radius:12px;background:#f8f9fa;font-size:14px;font-weight:700;cursor:pointer;">📇 Contacts du téléphone (.vcf / Carnet)</button>
+          <button type="button" id="amRefToolLogout" style="text-align:left;padding:12px;border:1px solid #fdecea;border-radius:12px;background:#fdecea;color:#d93025;font-size:14px;font-weight:700;cursor:pointer;">🚪 Se déconnecter</button>
+        </div>
+        <div style="margin-top:16px;font-size:12px;color:#667781;">Discussions enregistrées : ${chats.length}</div>
+      `;
+      box.querySelector("#amRefToolNewContact").addEventListener("click", openNewContactModal);
+      box.querySelector("#amRefToolNewGroup").addEventListener("click", openNewGroupModal);
+      box.querySelector("#amRefToolVcf").addEventListener("click", importPhoneOrVcfContacts);
+      box.querySelector("#amRefToolLogout").addEventListener("click", function () {
+        localStorage.removeItem("africaMessengerSessionV1");
+        localStorage.removeItem("africaMessengerUserId");
+        window.location.reload();
+      });
+    }
+  }
+
+  function mountForcedPlusAndBottomBar() {
+    if (!document.getElementById("amForcePlusFab")) {
+      const plusBtn = document.createElement("button");
+      plusBtn.id = "amForcePlusFab";
+      plusBtn.type = "button";
+      plusBtn.title = "Nouveau contact / groupe";
+      plusBtn.setAttribute("aria-label", "Nouveau contact / groupe");
+      plusBtn.textContent = "+";
+      plusBtn.style.cssText = [
+        "position:fixed",
+        "right:18px",
+        "bottom:74px",
+        "width:58px",
+        "height:58px",
+        "border-radius:18px",
+        "border:none",
+        "background:#25d366",
+        "color:#0b141a",
+        "font-size:30px",
+        "font-weight:700",
+        "line-height:1",
+        "display:flex",
+        "align-items:center",
+        "justify-content:center",
+        "box-shadow:0 6px 18px rgba(11,20,26,0.32)",
+        "z-index:10020",
+        "cursor:pointer"
+      ].join(";");
+
+      plusBtn.addEventListener("click", function () {
+        openRefModal(
+          "Nouvelle action",
+          `
+          <button type="button" id="amPlusActContact" style="display:block;width:100%;text-align:left;padding:12px;margin-bottom:8px;border:1px solid #d1d7db;border-radius:12px;background:#f0f2f5;font-size:14px;font-weight:700;cursor:pointer;">
+            👤 Nouveau contact (Nom & Numéro)
+          </button>
+          <button type="button" id="amPlusActGroup" style="display:block;width:100%;text-align:left;padding:12px;margin-bottom:8px;border:1px solid #d1d7db;border-radius:12px;background:#f0f2f5;font-size:14px;font-weight:700;cursor:pointer;">
+            👥 Nouveau groupe
+          </button>
+          <button type="button" id="amPlusActVcf" style="display:block;width:100%;text-align:left;padding:12px;border:1px solid #d1d7db;border-radius:12px;background:#f0f2f5;font-size:14px;font-weight:700;cursor:pointer;">
+            📇 Contacts du téléphone (.vcf / Carnet)
+          </button>
+          `,
+          function (body, _actions, close) {
+            body.querySelector("#amPlusActContact").addEventListener("click", function () {
+              close();
+              openNewContactModal();
+            });
+            body.querySelector("#amPlusActGroup").addEventListener("click", function () {
+              close();
+              openNewGroupModal();
+            });
+            body.querySelector("#amPlusActVcf").addEventListener("click", function () {
+              close();
+              importPhoneOrVcfContacts();
+            });
+          }
+        );
+      });
+
+      document.body.appendChild(plusBtn);
+    }
+
+    if (!document.getElementById("amForceBottomBar")) {
+      const bar = document.createElement("nav");
+      bar.id = "amForceBottomBar";
+      bar.style.cssText = [
+        "position:fixed",
+        "left:0",
+        "right:0",
+        "bottom:0",
+        "height:56px",
+        "background:#ffffff",
+        "border-top:1px solid #e9edef",
+        "display:grid",
+        "grid-template-columns:repeat(4,1fr)",
+        "z-index:10015"
+      ].join(";");
+
+      bar.innerHTML = `
+        <button type="button" data-ref-tab="chats" style="border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:700;color:#075e54;cursor:pointer;"><span>💬</span><span>Discussions</span></button>
+        <button type="button" data-ref-tab="groups" style="border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:#667781;cursor:pointer;"><span>◎</span><span>Groupes</span></button>
+        <button type="button" data-ref-tab="contacts" style="border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:#667781;cursor:pointer;"><span>👥</span><span>Contacts</span></button>
+        <button type="button" data-ref-tab="tools" style="border:none;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:#667781;cursor:pointer;"><span>🏪</span><span>Outils</span></button>
+      `;
+
+      bar.querySelectorAll("[data-ref-tab]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          showScreenTab(b.dataset.refTab);
+        });
+      });
+
+      document.body.appendChild(bar);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountForcedPlusAndBottomBar);
+  } else {
+    mountForcedPlusAndBottomBar();
+  }
+})();
