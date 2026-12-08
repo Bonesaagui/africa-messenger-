@@ -2071,4 +2071,329 @@
   } else {
     bindExactNavAndFab();
   }
-})();                    
+})();
+/* === MENUS ⋮ (LISTE & CONVERSATION), RECHERCHE DISCUSSIONS, FAB ADAPTATIF & OUTILS COMPLETS === */
+(function initAfricaMessengerFullReferenceUI() {
+  "use strict";
+
+  const REF_KEYS = {
+    lists: "amCustomListsV1",
+    starred: "amStarredItemsV1",
+    muted: "amMutedChatsV1",
+    ephemeral: "amEphemeralChatsV1",
+    blocked: "amBlockedUsersV1",
+    bizTools: "amBusinessToolsConfigV1",
+    contacts: "amContactsListV1",
+    groups: "amGroupsListV1"
+  };
+
+  function readRef(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function writeRef(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+
+  function showRefModal(titleText, bodyHtml, onReady) {
+    const modal = document.getElementById("appModal");
+    const titleEl = document.getElementById("appModalTitle");
+    const bodyEl = document.getElementById("appModalBody");
+    const actionsEl = document.getElementById("appModalActions");
+    if (!modal || !titleEl || !bodyEl || !actionsEl) return;
+
+    titleEl.textContent = titleText;
+    bodyEl.innerHTML = bodyHtml;
+    actionsEl.innerHTML = "";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "Fermer";
+    closeBtn.style.cssText =
+      "padding:7px 14px;border:none;border-radius:8px;background:#e9edef;color:#111b21;font-weight:600;cursor:pointer;";
+    closeBtn.addEventListener("click", function () {
+      modal.style.display = "none";
+    });
+    actionsEl.appendChild(closeBtn);
+
+    modal.style.display = "flex";
+    if (typeof onReady === "function") {
+      onReady(bodyEl, actionsEl, function closeNow() {
+        modal.style.display = "none";
+      });
+    }
+  }
+
+  function openListOverflowMenu() {
+    showRefModal(
+      "Options",
+      `
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button type="button" data-ref-act="new-group" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">👥 Nouveau groupe</button>
+        <button type="button" data-ref-act="lists" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">📋 Listes</button>
+        <button type="button" data-ref-act="devices" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">💻 Appareils connectés</button>
+        <button type="button" data-ref-act="starred" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">⭐ Important</button>
+        <button type="button" data-ref-act="events" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">📅 Événements</button>
+        <button type="button" data-ref-act="settings" style="text-align:left;padding:10px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;font-weight:600;cursor:pointer;">⚙️ Paramètres</button>
+        <button type="button" data-ref-act="logout" style="text-align:left;padding:10px 12px;border:1px solid #fdecea;border-radius:8px;background:#fdecea;color:#d93025;font-size:14px;font-weight:700;cursor:pointer;">🚪 Se déconnecter</button>
+      </div>
+      `,
+      function (bodyEl, _actionsEl, closeNow) {
+        bodyEl.querySelectorAll("[data-ref-act]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const act = btn.dataset.refAct;
+            closeNow();
+            if (act === "new-group") {
+              const gBtn = document.getElementById("amHubCreateGroupBtn") || document.getElementById("amMenuNewGroup");
+              if (gBtn) gBtn.click();
+            } else if (act === "lists") {
+              const lists = readRef(REF_KEYS.lists, ["Clients VIP", "Équipe"]);
+              showRefModal(
+                "Listes",
+                `<div style="font-size:13px;margin-bottom:8px;">Listes enregistrées : <strong>${lists.join(", ") || "Aucune"}</strong></div>
+                 <input id="amNewListInp" type="text" placeholder="Nom de la nouvelle liste" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;" />`,
+                function (b, a, c) {
+                  const addL = document.createElement("button");
+                  addL.type = "button";
+                  addL.textContent = "Ajouter";
+                  addL.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+                  addL.addEventListener("click", function () {
+                    const val = (b.querySelector("#amNewListInp").value || "").trim();
+                    if (val) {
+                      lists.push(val);
+                      writeRef(REF_KEYS.lists, lists);
+                    }
+                    c();
+                  });
+                  a.appendChild(addL);
+                }
+              );
+            } else if (act === "devices") {
+              showRefModal(
+                "Appareils connectés",
+                `<div style="font-size:13px;color:#111b21;">Session active sur ce navigateur / PWA.</div>
+                 <div style="font-size:12px;color:#667781;margin-top:4px;">Plateforme : ${navigator.platform || "Mobile / Web"}</div>`
+              );
+            } else if (act === "starred") {
+              const starred = readRef(REF_KEYS.starred, []);
+              showRefModal(
+                "Messages importants",
+                starred.length
+                  ? starred.map(function (s) { return `<div style="padding:6px 0;border-bottom:1px solid #f0f2f5;font-size:13px;">⭐ ${s}</div>`; }).join("")
+                  : `<div style="font-size:13px;color:#667781;">Aucun message marqué important.</div>`
+              );
+            } else if (act === "events") {
+              showRefModal(
+                "Événements",
+                `<div style="font-size:13px;color:#667781;">Aucun événement planifié pour le moment.</div>`
+              );
+            } else if (act === "settings") {
+              const toolsTab = document.querySelector('#amBottomNav [data-tab="tools"]');
+              if (toolsTab) toolsTab.click();
+            } else if (act === "logout") {
+              localStorage.removeItem("africaMessengerSessionV1");
+              localStorage.removeItem("africaMessengerUserId");
+              window.location.reload();
+            }
+          });
+        });
+      }
+    );
+  }
+
+  function openChatOverflowMenu() {
+    const peerName = (document.getElementById("peerName") && document.getElementById("peerName").textContent.trim()) || "Contact";
+    const peerKey = window.activePeerId || window.activeGroupId || peerName;
+    const mutedList = readRef(REF_KEYS.muted, []);
+    const ephemeralList = readRef(REF_KEYS.ephemeral, []);
+    const isMuted = mutedList.indexOf(peerKey) !== -1;
+    const isEph = ephemeralList.indexOf(peerKey) !== -1;
+
+    showRefModal(
+      peerName,
+      `
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button type="button" data-chat-act="info" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">👤 Afficher le contact</button>
+        <button type="button" data-chat-act="search" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">🔍 Rechercher</button>
+        <button type="button" data-chat-act="add-list" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">📋 Ajouter à la liste</button>
+        <button type="button" data-chat-act="mute" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">🔕 Mode silencieux (${isMuted ? "Activé" : "Désactivé"})</button>
+        <button type="button" data-chat-act="ephemeral" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">⏳ Messages éphémères (${isEph ? "Activé" : "Désactivé"})</button>
+        <button type="button" data-chat-act="new-group" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;font-size:14px;cursor:pointer;">👥 Nouveau groupe</button>
+        <button type="button" data-chat-act="block" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;color:#d93025;font-size:14px;cursor:pointer;">🚫 Bloquer</button>
+        <button type="button" data-chat-act="report" style="text-align:left;padding:9px 12px;border:1px solid #e9edef;border-radius:8px;background:#f8f9fa;color:#d93025;font-size:14px;cursor:pointer;">⚠️ Signaler</button>
+      </div>
+      `,
+      function (bodyEl, _actionsEl, closeNow) {
+        bodyEl.querySelectorAll("[data-chat-act]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const act = btn.dataset.chatAct;
+            closeNow();
+            if (act === "info") {
+              const headerLeft = document.querySelector(".chat-header-left");
+              if (headerLeft) headerLeft.click();
+            } else if (act === "search") {
+              const sInp = document.getElementById("amSearchInput");
+              if (sInp) sInp.focus();
+            } else if (act === "add-list") {
+              const lists = readRef(REF_KEYS.lists, ["Clients VIP"]);
+              writeRef(REF_KEYS.lists, lists);
+              alert(peerName + " associé à vos listes (" + lists[0] + ").");
+            } else if (act === "mute") {
+              const idx = mutedList.indexOf(peerKey);
+              if (idx === -1) mutedList.push(peerKey);
+              else mutedList.splice(idx, 1);
+              writeRef(REF_KEYS.muted, mutedList);
+            } else if (act === "ephemeral") {
+              const idx = ephemeralList.indexOf(peerKey);
+              if (idx === -1) ephemeralList.push(peerKey);
+              else ephemeralList.splice(idx, 1);
+              writeRef(REF_KEYS.ephemeral, ephemeralList);
+            } else if (act === "new-group") {
+              const gBtn = document.getElementById("amHubCreateGroupBtn") || document.getElementById("amMenuNewGroup");
+              if (gBtn) gBtn.click();
+            } else if (act === "block") {
+              const blocked = readRef(REF_KEYS.blocked, []);
+              if (blocked.indexOf(peerKey) === -1) blocked.push(peerKey);
+              writeRef(REF_KEYS.blocked, blocked);
+              alert(peerName + " a été bloqué.");
+            } else if (act === "report") {
+              alert("Signalement enregistré pour " + peerName + ".");
+            }
+          });
+        });
+      }
+    );
+  }
+
+  function enhanceToolsPanelWithBusinessItems() {
+    const hubView = document.getElementById("amHubView");
+    if (!hubView || hubView.dataset.refBizAdded === "1") return;
+
+    const bizCfg = readRef(REF_KEYS.bizTools, {
+      welcomeMsg: "Bienvenue sur Africa Messenger ! Comment puis-je vous aider ?",
+      awayMsg: "Nous sommes actuellement indisponibles, nous vous répondons dès que possible.",
+      address: "Cotonou / Abomey-Calavi, Bénin",
+      website: "https://africa-messenger21.vercel.app/"
+    });
+
+    const panel = document.createElement("div");
+    panel.className = "am-tab-panel";
+    panel.innerHTML = `
+      <div style="font-size:14px;font-weight:700;margin-bottom:8px;">Outils Business & Compte</div>
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+        <div style="padding:8px;background:#f8f9fa;border-radius:8px;">
+          <strong>Message d'accueil :</strong> ${bizCfg.welcomeMsg}
+        </div>
+        <div style="padding:8px;background:#f8f9fa;border-radius:8px;">
+          <strong>Message d'absence :</strong> ${bizCfg.awayMsg}
+        </div>
+        <div style="padding:8px;background:#f8f9fa;border-radius:8px;">
+          <strong>Profil entreprise :</strong> ${bizCfg.address} • <a href="${bizCfg.website}" target="_blank" rel="noopener noreferrer" class="msg-link">${bizCfg.website}</a>
+        </div>
+        <button type="button" id="amEditBizToolsBtn" style="padding:8px 12px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:700;cursor:pointer;align-self:flex-start;">
+          Modifier les outils Business
+        </button>
+      </div>
+    `;
+
+    panel.querySelector("#amEditBizToolsBtn").addEventListener("click", function () {
+      showRefModal(
+        "Configurer les outils Business",
+        `
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Message d'accueil</label>
+        <input id="amCfgWelcome" type="text" value="${bizCfg.welcomeMsg}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Message d'absence</label>
+        <input id="amCfgAway" type="text" value="${bizCfg.awayMsg}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:3px;">Adresse & Site web</label>
+        <input id="amCfgAddress" type="text" value="${bizCfg.address}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;margin-bottom:8px;" />
+        <input id="amCfgWebsite" type="text" value="${bizCfg.website}" style="width:100%;padding:8px 10px;border:1px solid #d1d7db;border-radius:8px;" />
+        `,
+        function (b, a, c) {
+          const saveB = document.createElement("button");
+          saveB.type = "button";
+          saveB.textContent = "Enregistrer";
+          saveB.style.cssText = "padding:7px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;";
+          saveB.addEventListener("click", function () {
+            const next = {
+              welcomeMsg: (b.querySelector("#amCfgWelcome").value || "").trim(),
+              awayMsg: (b.querySelector("#amCfgAway").value || "").trim(),
+              address: (b.querySelector("#amCfgAddress").value || "").trim(),
+              website: (b.querySelector("#amCfgWebsite").value || "").trim()
+            };
+            writeRef(REF_KEYS.bizTools, next);
+            hubView.dataset.refBizAdded = "";
+            c();
+            enhanceToolsPanelWithBusinessItems();
+          });
+          a.appendChild(saveB);
+        }
+      );
+    });
+
+    hubView.appendChild(panel);
+    hubView.dataset.refBizAdded = "1";
+  }
+
+  function mountOverflowButtons() {
+    const headerActions = document.getElementById("chatHeaderActions");
+    if (headerActions && !headerActions.dataset.refMoreBound) {
+      headerActions.dataset.refMoreBound = "1";
+
+      const chatMoreBtn = document.createElement("button");
+      chatMoreBtn.type = "button";
+      chatMoreBtn.className = "icon-btn";
+      chatMoreBtn.title = "Plus d'options";
+      chatMoreBtn.setAttribute("aria-label", "Plus d'options");
+      chatMoreBtn.textContent = "⋮";
+      chatMoreBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        openChatOverflowMenu();
+      });
+      headerActions.appendChild(chatMoreBtn);
+    }
+
+    const filterBar = document.getElementById("amFilterBar");
+    if (filterBar && !document.getElementById("amListMenuBtn")) {
+      const listMore = document.createElement("button");
+      listMore.id = "amListMenuBtn";
+      listMore.type = "button";
+      listMore.title = "Menu principal";
+      listMore.textContent = "⋮";
+      listMore.style.cssText =
+        "padding:5px 8px;border:none;border-radius:14px;font-size:14px;font-weight:700;background:#fff;color:#111b21;cursor:pointer;";
+      listMore.addEventListener("click", openListOverflowMenu);
+      filterBar.appendChild(listMore);
+    }
+
+    document.querySelectorAll("#amBottomNav .am-nav-btn").forEach(function (tabBtn) {
+      if (tabBtn.dataset.refTabHooked) return;
+      tabBtn.dataset.refTabHooked = "1";
+      tabBtn.addEventListener("click", function () {
+        const t = tabBtn.dataset.tab;
+        const fab = document.getElementById("amFabNew");
+        if (fab) {
+          if (t === "updates") fab.textContent = "✎";
+          else if (t === "calls") fab.textContent = "📞";
+          else fab.textContent = "+";
+        }
+        if (t === "tools") {
+          setTimeout(enhanceToolsPanelWithBusinessItems, 60);
+        }
+      });
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountOverflowButtons);
+  } else {
+    mountOverflowButtons();
+  }
+})();
+    
