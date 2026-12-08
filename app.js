@@ -2,9 +2,12 @@
   "use strict";
 
   const INVITE_APP_URL =
-    (window.location && window.location.origin && window.location.origin.startsWith("http")
+    window.location && window.location.origin && window.location.origin.startsWith("http")
       ? window.location.origin + "/"
-      : "https://africa-messenger21.vercel.app/");
+      : "https://africa-messenger21.vercel.app/";
+
+  const INVITE_MOTIVATION_TEXT =
+    "Rejoignez Africa Messenger ! Discutez facilement avec vos proches, vos amis et vos contacts sur une messagerie simple, rapide et pensée pour nous. Inscrivez-vous en quelques secondes avec votre nom et votre numéro pour échanger des messages, des vocaux et rester connecté : ";
 
   const KEYS = {
     accepted: "amAcceptedV2",
@@ -14,7 +17,8 @@
     groups: "amGroupsV2",
     chats: "amChatsV2",
     statuses: "amStatusesV2",
-    biz: "amBizV2"
+    biz: "amBizV2",
+    calls: "amCallsV2"
   };
 
   const COUNTRIES = [
@@ -39,6 +43,13 @@
     { name: "États-Unis", code: "+1" }
   ];
 
+  const RTC_CONFIG = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ]
+  };
+
   const URL_REGEX = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
 
   const state = {
@@ -59,6 +70,8 @@
     activeCallStream: null,
     activityUnsub: null,
     messagesUnsub: null,
+    usersUnsub: null,
+    callsUnsub: null,
     filterType: "all",
     searchText: "",
     quickReplies: [
@@ -66,6 +79,21 @@
       "Rejoignez-moi sur Africa Messenger : " + INVITE_APP_URL,
       "Merci de me confirmer votre disponibilité."
     ]
+  };
+
+  const rtcState = {
+    pc: null,
+    callDocId: "",
+    callUnsub: null,
+    candUnsub: null,
+    incomingUnsub: null,
+    remoteStream: null,
+    isExpanded: false,
+    answered: false,
+    callType: "audio",
+    peerId: "",
+    peerName: "Contact",
+    direction: "outgoing"
   };
 
   function readStore(key, fallback) {
@@ -87,16 +115,6 @@
     return readStore(KEYS.session, null);
   }
 
-  function saveSession(sess) {
-    writeStore(KEYS.session, sess);
-    if (sess && sess.phone) {
-      window.currentUserId = sess.phone;
-      window.currentUserName = sess.name || sess.phone;
-      localStorage.setItem("africaMessengerUserId", sess.phone);
-      syncUserDoc(sess);
-    }
-  }
-
   function getMyId() {
     const s = getSession();
     return (s && s.phone) || window.currentUserId || localStorage.getItem("africaMessengerUserId") || "";
@@ -104,7 +122,43 @@
 
   function getMyName() {
     const s = getSession();
-    return (s && s.name) || window.currentUserName || "Utilisateur";
+    return (s && (s.username || s.name)) || window.currentUserName || "Utilisateur";
+  }
+
+  function getPersonalInviteLink() {
+    const base = INVITE_APP_URL.split("?")[0];
+    const myPhone = getMyId();
+    if (!myPhone) return base;
+    return base + "?ref=" + encodeURIComponent(myPhone);
+  }
+
+  function buildFullInviteMessage() {
+    return INVITE_MOTIVATION_TEXT + getPersonalInviteLink();
+  }
+
+  function copyInviteLink(btnEl) {
+    const textToCopy = buildFullInviteMessage();
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(textToCopy).catch(function () {});
+    } else {
+      const tmp = document.createElement("textarea");
+      tmp.value = textToCopy;
+      tmp.style.position = "fixed";
+      tmp.style.opacity = "0";
+      document.body.appendChild(tmp);
+      tmp.select();
+      try {
+        document.execCommand("copy");
+      } catch (e) {}
+      tmp.remove();
+    }
+    if (btnEl) {
+      const prev = btnEl.textContent;
+      btnEl.textContent = "Copié ✓";
+      setTimeout(function () {
+        btnEl.textContent = prev || "Copier le lien";
+      }, 1400);
+    }
   }
 
   function formatTime(d) {
@@ -142,15 +196,8 @@
     return p;
   }
 
-  function buildWhatsAppInviteUrl(phone, contactName) {
-    const digits = String(phone || "").replace(/\D/g, "");
-    const greeting =
-      "Coucou " +
-      (contactName ? contactName + ", " : "") +
-      "je vous écris depuis Africa Messenger. Rejoignez-nous ici : " +
-      INVITE_APP_URL;
-    const encoded = encodeURIComponent(greeting);
-    return digits ? "https://wa.me/" + digits + "?text=" + encoded : "https://wa.me/?text=" + encoded;
+  function hasDb() {
+    return typeof db !== "undefined" && db && typeof db.collection === "function";
   }
 
   function getEls() {
@@ -189,8 +236,30 @@
     voiceBtn.style.display = hasText ? "none" : "inline-flex";
   }
 
-  function hasDb() {
-    return typeof db !== "undefined" && db && typeof db.collection === "function";
+  function upsertContactRecord(name, phone, country, sourceLabel) {
+    const cleanP = cleanPhone(phone, (getSession() && getSession().countryCode) || "+229");
+    if (!cleanP) return null;
+    const cleanN = String(name || cleanP).trim();
+    const contacts = readStore(KEYS.contacts, []);
+    const existingIdx = contacts.findIndex(function (c) {
+      return c.phone === cleanP;
+    });
+
+    const record = {
+      id: cleanP,
+      name: cleanN,
+      phone: cleanP,
+      country: country || (existingIdx !== -1 ? contacts[existingIdx].country : "") || "",
+      source: sourceLabel || (existingIdx !== -1 ? contacts[existingIdx].source : "Africa Messenger")
+    };
+
+    if (existingIdx !== -1) {
+      contacts[existingIdx] = Object.assign({}, contacts[existingIdx], record);
+    } else {
+      contacts.unshift(record);
+    }
+    writeStore(KEYS.contacts, contacts.slice(0, 300));
+    return record;
   }
 
   function syncUserDoc(sess) {
@@ -200,6 +269,7 @@
       .set(
         {
           name: sess.name || sess.phone,
+          username: sess.username || "",
           country: sess.country || "Bénin",
           countryCode: sess.countryCode || "+229",
           phone: sess.phone,
@@ -211,6 +281,37 @@
         { merge: true }
       )
       .catch(function () {});
+  }
+
+  function saveSession(sess) {
+    writeStore(KEYS.session, sess);
+    if (sess && sess.phone) {
+      window.currentUserId = sess.phone;
+      window.currentUserName = sess.username || sess.name || sess.phone;
+      localStorage.setItem("africaMessengerUserId", sess.phone);
+      syncUserDoc(sess);
+    }
+  }
+
+  function listenRegisteredUsersAsContacts() {
+    if (!hasDb() || state.usersUnsub) return;
+    const myPhone = getMyId();
+    state.usersUnsub = db.collection("users").limit(100).onSnapshot(function (snap) {
+      let updated = false;
+      snap.forEach(function (doc) {
+        const u = doc.data() || {};
+        const p = cleanPhone(u.phone || doc.id, u.countryCode || "+229");
+        if (!p || p === myPhone) return;
+        const n = (u.name || u.username || "").trim();
+        if (n) {
+          upsertContactRecord(n, p, u.country || "", "Inscrit Africa Messenger");
+          updated = true;
+        }
+      });
+      if (updated && state.activeTab === "contacts") {
+        renderTabView("contacts");
+      }
+    }, function () {});
   }
 
   function syncActivity(activityKind) {
@@ -249,6 +350,9 @@
       .onSnapshot(function (doc) {
         if (!doc || !doc.exists || !peerStatus || state.activeGroupId) return;
         const d = doc.data() || {};
+        if (d.name || d.username) {
+          upsertContactRecord(d.name || d.username, peerId, d.country || "", "Inscrit Africa Messenger");
+        }
         if (d.activity === "recording_audio" || d.isRecordingVoice) {
           peerStatus.textContent = "Enregistre un message vocal...";
         } else if (d.activity === "typing" || d.isTyping) {
@@ -286,6 +390,20 @@
     modalActions.appendChild(closeBtn);
   }
 
+  function updateHeaderIdentityBanner() {
+    const sess = getSession();
+    const { peerName, peerStatus } = getEls();
+    if (!sess) return;
+    if (!state.activePeerId && !state.activeGroupId) {
+      if (peerName) peerName.textContent = "Africa Messenger";
+      if (peerStatus) {
+        const label = sess.username ? sess.name + " (" + sess.username + ")" : sess.name || "";
+        peerStatus.textContent =
+          label + " • " + (sess.phone || "") + (sess.country ? " • " + sess.country : "");
+      }
+    }
+  }
+
   function mountOnboardingIfNeeded() {
     const existing = document.getElementById("amOnboardingLayer");
     if (existing) existing.remove();
@@ -293,9 +411,9 @@
     const accepted = localStorage.getItem(KEYS.accepted) === "1";
     const sess = getSession();
 
-    if (accepted && sess && sess.phone && sess.name && sess.pin) {
+    if (accepted && sess && sess.phone && sess.name && sess.country && sess.pin) {
       window.currentUserId = sess.phone;
-      window.currentUserName = sess.name;
+      window.currentUserName = sess.username || sess.name;
       syncUserDoc(sess);
       updateHeaderIdentityBanner();
       return;
@@ -362,14 +480,18 @@
       card.innerHTML = `
         <h2 style="margin:0 0 4px;font-size:19px;color:#ffffff;">Inscription & Sécurité PIN</h2>
         <p style="margin:0 0 14px;font-size:12px;color:#aebac1;">
-          Confirmez votre pays, votre numéro de téléphone, votre nom et votre code PIN.
+          Pays, identité/numéro et code PIN sont obligatoires. Le nom d'utilisateur est facultatif.
         </p>
 
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Nom / Identité</label>
+        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Identité / Nom (obligatoire)</label>
         <input id="amRegName" type="text" placeholder="Ex. SAAGUI Alphonse" value="${prev.name || ""}"
           style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
 
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Pays & Indicatif</label>
+        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Nom d'utilisateur (facultatif)</label>
+        <input id="amRegUsername" type="text" placeholder="Ex. @alphonse (optionnel)" value="${prev.username || ""}"
+          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
+
+        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Pays d'où vous venez & Indicatif (obligatoire)</label>
         <select id="amRegCountry"
           style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;">
           ${countryOptions}
@@ -382,13 +504,13 @@
               style="width:100%;padding:10px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
           </div>
           <div style="flex:1;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Numéro de téléphone</label>
+            <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Numéro de téléphone (obligatoire)</label>
             <input id="amRegPhone" type="tel" placeholder="Ex. 0191457371" value="${prev.localPhone || ""}"
               style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
           </div>
         </div>
 
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Code PIN (4 à 8 chiffres)</label>
+        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Code PIN (obligatoire, 4 à 8 chiffres)</label>
         <input id="amRegPin" type="password" inputmode="numeric" maxlength="8" placeholder="Ex. 1234" value="${prev.pin || ""}"
           style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
 
@@ -413,27 +535,33 @@
       if (confirmBtn) {
         confirmBtn.addEventListener("click", function () {
           const nameVal = (card.querySelector("#amRegName").value || "").trim();
-          const countryVal = (card.querySelector("#amRegCountry").value || "Bénin").trim();
-          const codeVal = (card.querySelector("#amRegCode").value || "+229").trim();
+          const usernameVal = (card.querySelector("#amRegUsername").value || "").trim();
+          const countryVal = (card.querySelector("#amRegCountry").value || "").trim();
+          const codeVal = (card.querySelector("#amRegCode").value || "").trim();
           const localVal = (card.querySelector("#amRegPhone").value || "").replace(/\s+/g, "").trim();
           const pinVal = (card.querySelector("#amRegPin").value || "").trim();
 
+          if (!countryVal || !codeVal) {
+            errEl.textContent = "Le pays et l'indicatif sont obligatoires.";
+            return;
+          }
           if (nameVal.length < 2) {
-            errEl.textContent = "Veuillez saisir votre nom.";
+            errEl.textContent = "L'identité ou le nom est obligatoire.";
             return;
           }
           if (localVal.length < 6) {
-            errEl.textContent = "Veuillez saisir un numéro de téléphone valide.";
+            errEl.textContent = "Le numéro de téléphone est obligatoire.";
             return;
           }
           if (!/^\d{4,8}$/.test(pinVal)) {
-            errEl.textContent = "Le code PIN doit contenir entre 4 et 8 chiffres.";
+            errEl.textContent = "Le code PIN est obligatoire (4 à 8 chiffres).";
             return;
           }
 
           const fullPhone = cleanPhone(localVal, codeVal);
           const sessionObj = {
             name: nameVal,
+            username: usernameVal,
             country: countryVal,
             countryCode: codeVal.startsWith("+") ? codeVal : "+" + codeVal,
             localPhone: localVal,
@@ -466,19 +594,6 @@
     window.currentUserId = "";
     window.currentUserName = "";
     mountOnboardingIfNeeded();
-  }
-
-  function updateHeaderIdentityBanner() {
-    const sess = getSession();
-    const { peerName, peerStatus } = getEls();
-    if (!sess) return;
-    if (!state.activePeerId && !state.activeGroupId) {
-      if (peerName) peerName.textContent = "Africa Messenger";
-      if (peerStatus) {
-        peerStatus.textContent =
-          (sess.name || "") + " • " + (sess.phone || "") + (sess.country ? " • " + sess.country : "");
-      }
-    }
   }
 
   function linkifyElement(el, rawText) {
@@ -764,22 +879,252 @@
     clearReplyOrEdit();
   }
 
+  function requestNotificationPermissionOnce() {
+    if (!("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      Notification.requestPermission().catch(function () {});
+    }
+  }
+
+  function playMessagePing() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.26);
+      setTimeout(function () {
+        ctx.close().catch(function () {});
+      }, 320);
+    } catch (e) {}
+  }
+
+  function showIncomingMessageAlert(msg) {
+    const sender = msg.senderName || msg.senderId || "Nouveau message";
+    const preview = msg.audioUrl
+      ? "🎤 Message vocal"
+      : String(msg.text || "Nouveau message reçu");
+
+    playMessagePing();
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        const n = new Notification("Africa Messenger — " + sender, {
+          body: preview,
+          tag: "am-msg-" + (msg.id || Date.now())
+        });
+        n.onclick = function () {
+          window.focus();
+          if (msg.senderId) {
+            openContactAndChat(sender, msg.senderId, "");
+          }
+        };
+      } catch (e) {}
+    }
+
+    let toast = document.getElementById("amIncomingToast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "amIncomingToast";
+      toast.style.cssText =
+        "position:fixed;top:64px;left:12px;right:12px;z-index:10045;background:#111b21;color:#fff;padding:10px 14px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;cursor:pointer;";
+      document.body.appendChild(toast);
+    }
+
+    toast.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:700;color:#25d366;">${sender}</div>
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e9edef;">${preview}</div>
+      </div>
+      <span style="font-size:11px;font-weight:700;background:#128c7e;padding:4px 8px;border-radius:10px;">Ouvrir</span>
+    `;
+
+    toast.onclick = function () {
+      toast.remove();
+      if (msg.senderId) {
+        openContactAndChat(sender, msg.senderId, "");
+      }
+    };
+
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(function () {
+      if (toast && toast.parentNode) toast.remove();
+    }, 4500);
+  }
+
+  function recordCallEntry(entry) {
+    const list = readStore(KEYS.calls, []);
+    const item = {
+      id: entry.id || "call_" + Date.now(),
+      peerId: entry.peerId || "",
+      peerName: entry.peerName || "Contact",
+      callType: entry.callType === "video" ? "video" : "audio",
+      status: entry.status || "missed",
+      direction: entry.direction || "incoming",
+      seen: Boolean(entry.seen),
+      createdAt: entry.createdAt || Date.now()
+    };
+    list.unshift(item);
+    writeStore(KEYS.calls, list.slice(0, 100));
+
+    if (hasDb()) {
+      db.collection("calls").doc(item.id).set(item, { merge: true }).catch(function () {});
+    }
+    updateMissedCallsBadge();
+  }
+
+  function getMissedCalls(filterKind) {
+    return readStore(KEYS.calls, []).filter(function (c) {
+      if (c.status !== "missed") return false;
+      if (filterKind === "video") return c.callType === "video";
+      if (filterKind === "audio") return c.callType === "audio";
+      return true;
+    });
+  }
+
+  function updateMissedCallsBadge() {
+    const unseenCount = getMissedCalls("all").filter(function (c) {
+      return !c.seen;
+    }).length;
+
+    let badge = document.getElementById("amMissedBadge");
+    if (unseenCount > 0) {
+      if (!badge) {
+        badge = document.createElement("button");
+        badge.id = "amMissedBadge";
+        badge.type = "button";
+        badge.style.cssText =
+          "position:fixed;bottom:76px;left:14px;z-index:10025;background:#d93025;color:#fff;border:none;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:700;box-shadow:0 4px 12px rgba(0,0,0,0.25);cursor:pointer;";
+        badge.addEventListener("click", function () {
+          openMissedCallsModal("all");
+        });
+        document.body.appendChild(badge);
+      }
+      badge.textContent = "📵 " + unseenCount + " appel(s) manqué(s)";
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  function sendQuickSignToPeer(callItem) {
+    const targetId = callItem.peerId || callItem.peerName;
+    const targetName = callItem.peerName || targetId;
+    if (!targetId) return;
+
+    openContactAndChat(targetName, callItem.peerId || "", "");
+    const { messageInput } = getEls();
+    if (messageInput) {
+      messageInput.value = "👋 Coucou " + targetName + ", je viens de voir ton appel manqué !";
+      syncComposerButtons();
+      handleSendText();
+    }
+  }
+
+  function openMissedCallsModal(initialFilter) {
+    const allCalls = readStore(KEYS.calls, []).map(function (c) {
+      return Object.assign({}, c, { seen: true });
+    });
+    writeStore(KEYS.calls, allCalls);
+    updateMissedCallsBadge();
+
+    openModal("Appels manqués", function (body) {
+      let currentFilter = initialFilter || "all";
+
+      function renderList() {
+        const items = getMissedCalls(currentFilter);
+        body.innerHTML = `
+          <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+            <button type="button" data-cf="all" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "all" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "all" ? "#fff" : "#111b21"};">Tous</button>
+            <button type="button" data-cf="audio" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "audio" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "audio" ? "#fff" : "#111b21"};">Appel audio manqué</button>
+            <button type="button" data-cf="video" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "video" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "video" ? "#fff" : "#111b21"};">Appel vidéo manqué</button>
+          </div>
+          <div id="amMissedListBox"></div>
+        `;
+
+        body.querySelectorAll("[data-cf]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            currentFilter = btn.dataset.cf;
+            renderList();
+          });
+        });
+
+        const listBox = body.querySelector("#amMissedListBox");
+        if (!items.length) {
+          listBox.innerHTML = `<div style="font-size:13px;color:#667781;padding:10px 0;">Aucun appel manqué dans cette catégorie.</div>`;
+          return;
+        }
+
+        listBox.innerHTML = items
+          .map(function (c, idx) {
+            const labelType =
+              c.callType === "video" ? "📹 Appel vidéo manqué" : "📞 Appel audio manqué";
+            return `
+            <div style="padding:10px 4px;border-bottom:1px solid #f0f2f5;">
+              <div style="font-size:14px;font-weight:700;color:#111b21;">${c.peerName}</div>
+              <div style="font-size:12px;color:#d93025;font-weight:600;">${labelType} • ${formatTime(c.createdAt)}</div>
+              <div style="display:flex;gap:8px;margin-top:8px;">
+                <button type="button" data-recall="${idx}" style="padding:6px 11px;border:none;border-radius:10px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Rappeler</button>
+                <button type="button" data-sign="${idx}" style="padding:6px 11px;border:none;border-radius:10px;background:#e7f8ee;color:#075e54;font-size:12px;font-weight:700;cursor:pointer;">Faire signe 👋</button>
+              </div>
+            </div>
+          `;
+          })
+          .join("");
+
+        listBox.querySelectorAll("[data-recall]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const target = items[Number(btn.dataset.recall)];
+            if (!target) return;
+            openContactAndChat(target.peerName, target.peerId || "", "");
+            startWebRtcCall(target.callType === "video");
+          });
+        });
+
+        listBox.querySelectorAll("[data-sign]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const target = items[Number(btn.dataset.sign)];
+            if (target) sendQuickSignToPeer(target);
+          });
+        });
+      }
+
+      renderList();
+    });
+  }
+
   function listenRemoteMessages() {
     if (!hasDb() || state.messagesUnsub) return;
+    const myId = getMyId();
+    const startupTime = Date.now();
+
     state.messagesUnsub = db.collection("messages").onSnapshot(function (snap) {
       snap.docChanges().forEach(function (chg) {
         const id = chg.doc.id;
+        const d = chg.doc.data() || {};
         const bubble = document.querySelector('[data-msg-id="' + id + '"], [data-id="' + id + '"]');
-        if (!bubble) return;
-        if (chg.type === "removed") {
-          bubble.remove();
+
+        if (chg.type === "added") {
+          const created = Number(d.createdAt || 0);
+          if (created >= startupTime - 2000 && (!myId || d.senderId !== myId)) {
+            showIncomingMessageAlert(Object.assign({ id: id }, d));
+          }
+        } else if (chg.type === "removed") {
+          if (bubble) bubble.remove();
         } else if (chg.type === "modified") {
-          const d = chg.doc.data() || {};
           if (d.deleted) {
-            bubble.remove();
+            if (bubble) bubble.remove();
             return;
           }
-          const tEl = bubble.querySelector(".msg-text, .message-text");
+          const tEl = bubble && bubble.querySelector(".msg-text, .message-text");
           if (tEl && typeof d.text === "string") linkifyElement(tEl, d.text);
         }
       });
@@ -982,7 +1327,251 @@
     if (ov) ov.remove();
   }
 
-  async function startCall(withVideo) {
+  function cleanupWebRtcOnly() {
+    if (rtcState.callUnsub) {
+      rtcState.callUnsub();
+      rtcState.callUnsub = null;
+    }
+    if (rtcState.candUnsub) {
+      rtcState.candUnsub();
+      rtcState.candUnsub = null;
+    }
+    if (rtcState.pc) {
+      try {
+        rtcState.pc.close();
+      } catch (e) {}
+      rtcState.pc = null;
+    }
+    rtcState.remoteStream = null;
+  }
+
+  function hangupWebRtcCall(markMissedIfUnanswered) {
+    const shouldMarkMissed =
+      Boolean(markMissedIfUnanswered) && !rtcState.answered && rtcState.peerId;
+
+    if (shouldMarkMissed) {
+      recordCallEntry({
+        id: rtcState.callDocId || "call_" + Date.now(),
+        peerId: rtcState.peerId,
+        peerName: rtcState.peerName || rtcState.peerId,
+        callType: rtcState.callType,
+        status: "missed",
+        direction: rtcState.direction,
+        seen: rtcState.direction === "outgoing",
+        createdAt: Date.now()
+      });
+    }
+
+    if (hasDb() && rtcState.callDocId) {
+      db.collection("callSignals")
+        .doc(String(rtcState.callDocId))
+        .set(
+          {
+            status: rtcState.answered ? "ended" : "missed",
+            endedAt: Date.now()
+          },
+          { merge: true }
+        )
+        .catch(function () {});
+    }
+
+    cleanupWebRtcOnly();
+    endFullscreenCall();
+    rtcState.callDocId = "";
+    rtcState.answered = false;
+  }
+
+  function applyCallVideoFramesLayout() {
+    const mainVid = document.getElementById("amMainCallVideo");
+    const pipVid = document.getElementById("amPipCallVideo");
+    const pipBox = document.getElementById("amPipCallBox");
+    const expandBtn = document.getElementById("amExpandPipBtn");
+    if (!mainVid || !pipBox || !expandBtn) return;
+
+    if (!rtcState.isExpanded) {
+      pipBox.style.cssText =
+        "position:fixed;top:76px;right:14px;width:124px;height:170px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
+      expandBtn.textContent = "Agrandir";
+      if (rtcState.remoteStream && pipVid) {
+        mainVid.srcObject = state.activeCallStream || null;
+        mainVid.muted = true;
+        pipVid.srcObject = rtcState.remoteStream;
+        pipVid.muted = false;
+      }
+    } else {
+      pipBox.style.cssText =
+        "position:fixed;top:64px;left:12px;right:12px;bottom:86px;width:auto;height:auto;border-radius:16px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 10px 28px rgba(0,0,0,0.65);z-index:4;transition:all 0.22s ease;";
+      expandBtn.textContent = "Réduire";
+      if (rtcState.remoteStream && pipVid) {
+        mainVid.srcObject = rtcState.remoteStream;
+        mainVid.muted = false;
+        pipVid.srcObject = state.activeCallStream || null;
+        pipVid.muted = true;
+      }
+    }
+  }
+
+  function mountCallStage(targetTitle, withVideo, localStream) {
+    endFullscreenCall();
+    state.activeCallStream = localStream;
+    rtcState.isExpanded = false;
+
+    const ov = document.createElement("div");
+    ov.id = "amFullscreenCallOverlay";
+    ov.style.cssText =
+      "position:fixed;inset:0;z-index:10065;background:#0b141a;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:16px;overflow:hidden;";
+
+    if (withVideo) {
+      const mainVideo = document.createElement("video");
+      mainVideo.id = "amMainCallVideo";
+      mainVideo.autoplay = true;
+      mainVideo.playsInline = true;
+      mainVideo.muted = true;
+      mainVideo.srcObject = localStream;
+      mainVideo.style.cssText =
+        "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;";
+
+      const pipBox = document.createElement("div");
+      pipBox.id = "amPipCallBox";
+      pipBox.style.cssText =
+        "position:fixed;top:76px;right:14px;width:124px;height:170px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
+
+      const pipVideo = document.createElement("video");
+      pipVideo.id = "amPipCallVideo";
+      pipVideo.autoplay = true;
+      pipVideo.playsInline = true;
+      pipVideo.muted = false;
+      pipVideo.style.cssText = "width:100%;height:100%;object-fit:cover;";
+
+      const pipLabel = document.createElement("div");
+      pipLabel.textContent = targetTitle;
+      pipLabel.style.cssText =
+        "position:absolute;bottom:28px;left:6px;right:6px;font-size:11px;font-weight:700;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,0.85);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;";
+
+      const expandBtn = document.createElement("button");
+      expandBtn.id = "amExpandPipBtn";
+      expandBtn.type = "button";
+      expandBtn.textContent = "Agrandir";
+      expandBtn.style.cssText =
+        "position:absolute;bottom:4px;right:4px;padding:3px 7px;border:none;border-radius:8px;background:rgba(11,20,26,0.84);color:#25d366;font-size:10px;font-weight:700;cursor:pointer;z-index:5;";
+
+      function toggleExpand(ev) {
+        if (ev) ev.stopPropagation();
+        rtcState.isExpanded = !rtcState.isExpanded;
+        applyCallVideoFramesLayout();
+      }
+
+      expandBtn.addEventListener("click", toggleExpand);
+      pipBox.addEventListener("click", function () {
+        toggleExpand();
+      });
+
+      pipBox.appendChild(pipVideo);
+      pipBox.appendChild(pipLabel);
+      pipBox.appendChild(expandBtn);
+      ov.appendChild(mainVideo);
+      ov.appendChild(pipBox);
+    } else {
+      const remoteAudio = document.createElement("audio");
+      remoteAudio.id = "amRemoteAudioEl";
+      remoteAudio.autoplay = true;
+      remoteAudio.playsInline = true;
+      ov.appendChild(remoteAudio);
+    }
+
+    const top = document.createElement("div");
+    top.className = "am-call-top";
+    top.id = "amCallStatusBanner";
+    top.style.cssText =
+      "position:relative;z-index:3;text-align:center;padding-top:12px;text-shadow:0 1px 6px rgba(0,0,0,0.8);";
+    top.innerHTML = `
+      <div style="font-size:21px;font-weight:700;">${targetTitle}</div>
+      <div id="amCallSubStatus" style="font-size:13px;opacity:0.92;margin-top:4px;">Appel ${withVideo ? "vidéo" : "audio"}... Sonnerie active</div>
+    `;
+
+    const bottom = document.createElement("div");
+    bottom.className = "am-call-bottom";
+    bottom.style.cssText =
+      "position:relative;z-index:5;display:flex;justify-content:center;gap:18px;padding-bottom:14px;";
+
+    const hang = document.createElement("button");
+    hang.type = "button";
+    hang.textContent = "Raccrocher";
+    hang.style.cssText =
+      "background:#d93025;color:#fff;border:none;padding:14px 26px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;";
+    hang.addEventListener("click", function () {
+      hangupWebRtcCall(true);
+    });
+
+    bottom.appendChild(hang);
+    ov.appendChild(top);
+    ov.appendChild(bottom);
+    document.body.appendChild(ov);
+    startRing();
+  }
+
+  function attachRemoteStreamToStage(remoteStream, withVideo) {
+    rtcState.remoteStream = remoteStream;
+    const sub = document.getElementById("amCallSubStatus");
+    if (sub) sub.textContent = "En ligne • Appel " + (withVideo ? "vidéo" : "audio") + " connecté";
+    stopRing();
+
+    if (withVideo) {
+      const pipVid = document.getElementById("amPipCallVideo");
+      const mainVid = document.getElementById("amMainCallVideo");
+      if (pipVid) {
+        pipVid.srcObject = remoteStream;
+      } else if (mainVid) {
+        mainVid.srcObject = remoteStream;
+        mainVid.muted = false;
+      }
+      applyCallVideoFramesLayout();
+    } else {
+      const aud = document.getElementById("amRemoteAudioEl");
+      if (aud) aud.srcObject = remoteStream;
+    }
+  }
+
+  function createPeerConnectionForCall(callDocRef, isCaller, localStream, withVideo) {
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    rtcState.pc = pc;
+
+    localStream.getTracks().forEach(function (track) {
+      pc.addTrack(track, localStream);
+    });
+
+    const remoteStream = new MediaStream();
+    pc.ontrack = function (ev) {
+      const streams = ev.streams && ev.streams.length ? ev.streams : [remoteStream];
+      const targetStream = streams[0] || remoteStream;
+      if (!ev.streams || !ev.streams.length) {
+        targetStream.addTrack(ev.track);
+      }
+      attachRemoteStreamToStage(targetStream, withVideo);
+    };
+
+    const candCol = callDocRef.collection(isCaller ? "callerCandidates" : "calleeCandidates");
+    const remoteCandCol = callDocRef.collection(isCaller ? "calleeCandidates" : "callerCandidates");
+
+    pc.onicecandidate = function (ev) {
+      if (ev.candidate) {
+        candCol.add(ev.candidate.toJSON()).catch(function () {});
+      }
+    };
+
+    rtcState.candUnsub = remoteCandCol.onSnapshot(function (snap) {
+      snap.docChanges().forEach(function (chg) {
+        if (chg.type === "added") {
+          const c = new RTCIceCandidate(chg.doc.data());
+          pc.addIceCandidate(c).catch(function () {});
+        }
+      });
+    }, function () {});
+
+    return pc;
+  }
+
+  async function startWebRtcCall(withVideo) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       alert("Les appels ne sont pas pris en charge sur cet appareil.");
       return;
@@ -992,129 +1581,237 @@
         audio: true,
         video: Boolean(withVideo)
       });
-      endFullscreenCall();
-      state.activeCallStream = stream;
 
       const { peerName } = getEls();
       const targetTitle = (peerName && peerName.textContent.trim()) || "Contact";
+      const peerId = state.activePeerId || targetTitle;
+      const myId = getMyId() || "utilisateur";
+      const myName = getMyName();
 
-      const ov = document.createElement("div");
-      ov.id = "amFullscreenCallOverlay";
+      rtcState.callType = withVideo ? "video" : "audio";
+      rtcState.peerId = peerId;
+      rtcState.peerName = targetTitle;
+      rtcState.direction = "outgoing";
+      rtcState.answered = false;
 
-      if (withVideo) {
-        const v = document.createElement("video");
-        v.autoplay = true;
-        v.playsInline = true;
-        v.muted = true;
-        v.srcObject = stream;
-        ov.appendChild(v);
-      }
+      mountCallStage(targetTitle, Boolean(withVideo), stream);
 
-      const top = document.createElement("div");
-      top.className = "am-call-top";
-      top.style.cssText = "text-align:center;padding-top:16px;text-shadow:0 1px 6px rgba(0,0,0,0.75);";
-      top.innerHTML = `
-        <div style="font-size:22px;font-weight:700;">${targetTitle}</div>
-        <div style="font-size:14px;opacity:0.92;margin-top:4px;">Appel ${withVideo ? "vidéo" : "audio"}... Sonnerie active</div>
-      `;
+      if (!hasDb()) return;
 
-      const bottom = document.createElement("div");
-      bottom.className = "am-call-bottom";
-      bottom.style.cssText = "display:flex;justify-content:center;gap:18px;padding-bottom:14px;";
+      const callDocRef = db.collection("callSignals").doc();
+      rtcState.callDocId = callDocRef.id;
+      const pc = createPeerConnectionForCall(callDocRef, true, stream, Boolean(withVideo));
 
-      const hang = document.createElement("button");
-      hang.type = "button";
-      hang.textContent = "Raccrocher";
-      hang.style.cssText =
-        "background:#d93025;color:#fff;border:none;padding:14px 26px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;";
-      hang.addEventListener("click", endFullscreenCall);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
 
-      bottom.appendChild(hang);
-      ov.appendChild(top);
-      ov.appendChild(bottom);
-      document.body.appendChild(ov);
-      startRing();
+      await callDocRef.set({
+        fromId: myId,
+        fromName: myName,
+        toId: peerId,
+        toName: targetTitle,
+        callType: withVideo ? "video" : "audio",
+        status: "ringing",
+        offer: { type: offer.type, sdp: offer.sdp },
+        createdAt: Date.now()
+      });
 
-      if (hasDb()) {
-        db.collection("calls")
-          .add({
-            from: getMyId() || "utilisateur",
-            target: state.activePeerId || targetTitle,
-            type: withVideo ? "video" : "audio",
-            status: "ringing",
-            createdAt: Date.now()
-          })
-          .catch(function () {});
-      }
+      rtcState.callUnsub = callDocRef.onSnapshot(async function (snap) {
+        if (!snap || !snap.exists) return;
+        const d = snap.data() || {};
+        if (d.status === "answered" && d.answer && !pc.currentRemoteDescription) {
+          rtcState.answered = true;
+          await pc.setRemoteDescription(new RTCSessionDescription(d.answer)).catch(function () {});
+        } else if (d.status === "declined" || d.status === "missed" || d.status === "ended") {
+          hangupWebRtcCall(d.status === "missed");
+        }
+      }, function () {});
     } catch (e) {
       alert("Autorisez l'accès au micro et à la caméra pour démarrer l'appel.");
     }
   }
 
-  function renderWhatsAppInviteBar(contactName, fullPhone) {
+  async function acceptIncomingCall(callDocId, data) {
+    const oldPrompt = document.getElementById("amIncomingCallModal");
+    if (oldPrompt) oldPrompt.remove();
+
+    const withVideo = data.callType === "video";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: withVideo
+      });
+
+      rtcState.callDocId = callDocId;
+      rtcState.callType = withVideo ? "video" : "audio";
+      rtcState.peerId = data.fromId || "";
+      rtcState.peerName = data.fromName || data.fromId || "Contact";
+      rtcState.direction = "incoming";
+      rtcState.answered = true;
+
+      mountCallStage(rtcState.peerName, withVideo, stream);
+
+      if (!hasDb()) return;
+      const callDocRef = db.collection("callSignals").doc(String(callDocId));
+      const pc = createPeerConnectionForCall(callDocRef, false, stream, withVideo);
+
+      if (data.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await callDocRef.set(
+          {
+            status: "answered",
+            answer: { type: answer.type, sdp: answer.sdp },
+            answeredAt: Date.now()
+          },
+          { merge: true }
+        );
+      }
+
+      rtcState.callUnsub = callDocRef.onSnapshot(function (snap) {
+        if (!snap || !snap.exists) return;
+        const d = snap.data() || {};
+        if (d.status === "ended" || d.status === "missed") {
+          hangupWebRtcCall(false);
+        }
+      }, function () {});
+    } catch (e) {
+      alert("Impossible d'accéder au micro ou à la caméra pour répondre.");
+    }
+  }
+
+  function declineIncomingCall(callDocId, data) {
+    const oldPrompt = document.getElementById("amIncomingCallModal");
+    if (oldPrompt) oldPrompt.remove();
+
+    if (hasDb() && callDocId) {
+      db.collection("callSignals")
+        .doc(String(callDocId))
+        .set({ status: "missed", missedAt: Date.now() }, { merge: true })
+        .catch(function () {});
+    }
+
+    recordCallEntry({
+      id: callDocId || "call_" + Date.now(),
+      peerId: data.fromId || "",
+      peerName: data.fromName || data.fromId || "Contact",
+      callType: data.callType === "video" ? "video" : "audio",
+      status: "missed",
+      direction: "incoming",
+      seen: false,
+      createdAt: Date.now()
+    });
+  }
+
+  function showIncomingCallPrompt(callDocId, data) {
+    if (document.getElementById("amIncomingCallModal")) return;
+
+    const modal = document.createElement("div");
+    modal.id = "amIncomingCallModal";
+    modal.style.cssText =
+      "position:fixed;inset:0;z-index:10070;background:rgba(11,20,26,0.88);color:#fff;display:flex;align-items:center;justify-content:center;padding:18px;";
+
+    const kindLabel = data.callType === "video" ? "📹 Appel vidéo entrant" : "📞 Appel audio entrant";
+    modal.innerHTML = `
+      <div style="width:100%;max-width:340px;background:#111b21;border-radius:20px;padding:22px;text-align:center;box-shadow:0 12px 28px rgba(0,0,0,0.5);">
+        <div style="font-size:13px;color:#25d366;font-weight:700;margin-bottom:6px;">${kindLabel}</div>
+        <div style="font-size:21px;font-weight:700;margin-bottom:4px;">${data.fromName || data.fromId || "Contact"}</div>
+        <div style="font-size:12px;color:#aebac1;margin-bottom:18px;">${data.fromId || ""}</div>
+        <div style="display:flex;gap:14px;justify-content:center;">
+          <button type="button" id="amDeclineCallBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#d93025;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Refuser</button>
+          <button type="button" id="amAcceptCallBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:14px;font-weight:700;cursor:pointer;">Décrocher</button>
+        </div>
+      </div>
+    `;
+
+    modal.querySelector("#amDeclineCallBtn").addEventListener("click", function () {
+      declineIncomingCall(callDocId, data);
+    });
+    modal.querySelector("#amAcceptCallBtn").addEventListener("click", function () {
+      acceptIncomingCall(callDocId, data);
+    });
+
+    document.body.appendChild(modal);
+  }
+
+  function initWebRtcCallSignaling() {
+    window.startCall = startWebRtcCall;
+    if (!hasDb() || rtcState.incomingUnsub) return;
+
+    const startup = Date.now();
+    rtcState.incomingUnsub = db.collection("callSignals").onSnapshot(function (snap) {
+      const myId = getMyId();
+      snap.docChanges().forEach(function (chg) {
+        if (chg.type !== "added" && chg.type !== "modified") return;
+        const d = chg.doc.data() || {};
+        if (!myId || d.toId !== myId) return;
+        if (Number(d.createdAt || 0) < startup - 4000) return;
+
+        if (d.status === "ringing") {
+          showIncomingCallPrompt(chg.doc.id, d);
+        } else if (d.status === "missed" || d.status === "ended") {
+          const prompt = document.getElementById("amIncomingCallModal");
+          if (prompt) prompt.remove();
+          if (d.status === "missed") {
+            recordCallEntry({
+              id: chg.doc.id,
+              peerId: d.fromId || "",
+              peerName: d.fromName || d.fromId || "Contact",
+              callType: d.callType === "video" ? "video" : "audio",
+              status: "missed",
+              direction: "incoming",
+              seen: false,
+              createdAt: Number(d.createdAt || Date.now())
+            });
+          }
+        }
+      });
+    }, function () {});
+  }
+
+  function renderInviteBox() {
     const composer = document.getElementById("chatComposer");
     if (!composer || !composer.parentNode) return;
 
-    let bridgeBar = document.getElementById("amWhatsAppBridgeBar");
-    if (!bridgeBar) {
-      bridgeBar = document.createElement("div");
-      bridgeBar.id = "amWhatsAppBridgeBar";
-      bridgeBar.style.cssText =
-        "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#e7f8ee;border-top:1px solid #c8ebd6;font-size:12px;color:#075e54;";
-      composer.parentNode.insertBefore(bridgeBar, composer);
+    let box = document.getElementById("amInviteBox");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "amInviteBox";
+      box.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:#f0f2f5;border-top:1px solid #d1d7db;font-size:12px;color:#111b21;";
+      composer.parentNode.insertBefore(box, composer);
     }
 
-    const waHref = buildWhatsAppInviteUrl(fullPhone, contactName);
-    bridgeBar.innerHTML = `
-      <span>Pas encore sur Africa Messenger ?</span>
-      <a href="${waHref}" target="_blank" rel="noopener noreferrer"
-        style="padding:5px 10px;border-radius:12px;background:#25d366;color:#0b141a;font-weight:700;text-decoration:none;white-space:nowrap;">
-        Inviter sur WhatsApp
-      </a>
+    const inviteUrl = getPersonalInviteLink();
+    box.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:700;color:#075e54;">Invitation Africa Messenger</div>
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#3b4a54;">
+          Rejoignez Africa Messenger — discutez simplement avec vos proches : ${inviteUrl}
+        </div>
+      </div>
+      <button type="button" id="amCopyInviteBtn"
+        style="padding:6px 11px;border:none;border-radius:12px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;">
+        Copier le lien
+      </button>
     `;
-  }
 
-  function sendInitialGreeting(contactName, fullPhone) {
-    const { messagesList } = getEls();
-    const greetingText = "Coucou ! Bonjour 👋";
-    const msgObj = {
-      chatId: fullPhone,
-      text: greetingText,
-      senderId: getMyId(),
-      senderName: getMyName(),
-      outgoing: true,
-      time: formatTime(),
-      createdAt: Date.now()
-    };
-
-    if (messagesList) {
-      const bubble = createMessageBubble(msgObj);
-      messagesList.appendChild(bubble);
-      scrollToBottom();
-      persistMessageDoc(msgObj).then(function (docRef) {
-        if (docRef && docRef.id) bubble.dataset.msgId = docRef.id;
+    const copyBtn = box.querySelector("#amCopyInviteBtn");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", function () {
+        copyInviteLink(copyBtn);
       });
     }
-
-    recordChatInStore(fullPhone, contactName, fullPhone, greetingText, false);
-    renderWhatsAppInviteBar(contactName, fullPhone);
   }
 
-  function openContactAndChat(name, phone, country, sendGreeting) {
+  function openContactAndChat(name, phone, country) {
     const cleanP = cleanPhone(phone, (getSession() && getSession().countryCode) || "+229");
     if (!cleanP) return;
     const cleanN = String(name || cleanP).trim();
-    const contacts = readStore(KEYS.contacts, []);
-    if (!contacts.some(function (c) { return c.phone === cleanP; })) {
-      contacts.unshift({
-        id: cleanP,
-        name: cleanN,
-        phone: cleanP,
-        country: country || "",
-        source: "Africa Messenger"
-      });
-      writeStore(KEYS.contacts, contacts.slice(0, 200));
-    }
+    upsertContactRecord(cleanN, cleanP, country || "", "Africa Messenger");
 
     if (hasDb()) {
       db.collection("contacts")
@@ -1130,15 +1827,9 @@
     if (peerStatus) peerStatus.textContent = cleanP + (country ? " • " + country : "");
 
     recordChatInStore(cleanP, cleanN, cleanP, "Nouvelle discussion", false);
-    renderWhatsAppInviteBar(cleanN, cleanP);
+    renderInviteBox();
     watchPeerPresence(cleanP);
     switchTab("chats");
-
-    if (sendGreeting) {
-      setTimeout(function () {
-        sendInitialGreeting(cleanN, cleanP);
-      }, 60);
-    }
   }
 
   function openNewContactModal() {
@@ -1151,7 +1842,7 @@
     openModal("Nouveau contact", function (body, actions, close) {
       body.innerHTML = `
         <p style="margin:0 0 10px;font-size:13px;color:#667781;">
-          Identifiez le pays et le numéro, puis cliquez sur Discuter pour envoyer un coucou et ouvrir la discussion.
+          Identifiez le pays et le numéro, puis cliquez sur Discuter pour enregistrer le contact et ouvrir la discussion.
         </p>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nom du contact</label>
         <input id="amNcName" type="text" placeholder="Ex. Kofi Mensah"
@@ -1199,7 +1890,7 @@
         const fullP = cleanPhone(rawP, codeVal);
         if (!fullP) return;
         close();
-        openContactAndChat(nVal || fullP, fullP, cName, true);
+        openContactAndChat(nVal || fullP, fullP, cName);
       });
       actions.appendChild(goBtn);
     });
@@ -1211,20 +1902,11 @@
         .select(["name", "tel"], { multiple: true })
         .then(function (picked) {
           if (!picked || !picked.length) return;
-          const contacts = readStore(KEYS.contacts, []);
           picked.forEach(function (item) {
             const cName = (item.name && item.name[0]) || "Contact";
-            const cPhone = cleanPhone((item.tel && item.tel[0]) || "", (getSession() && getSession().countryCode) || "+229");
-            if (cPhone && !contacts.some(function (c) { return c.phone === cPhone; })) {
-              contacts.unshift({
-                id: cPhone,
-                name: cName,
-                phone: cPhone,
-                source: "Répertoire téléphone"
-              });
-            }
+            const cPhone = (item.tel && item.tel[0]) || "";
+            upsertContactRecord(cName, cPhone, "", "Répertoire téléphone");
           });
-          writeStore(KEYS.contacts, contacts.slice(0, 300));
           renderTabView("contacts");
         })
         .catch(function () {
@@ -1249,18 +1931,10 @@
         const lines = raw.split(/\r?\n/);
         let curName = "";
         let curTel = "";
-        const contacts = readStore(KEYS.contacts, []);
-        const defCode = (getSession() && getSession().countryCode) || "+229";
 
         function pushCard() {
-          const p = cleanPhone(curTel, defCode);
-          if (p && !contacts.some(function (c) { return c.phone === p; })) {
-            contacts.unshift({
-              id: p,
-              name: curName || p,
-              phone: p,
-              source: "Carnet / SIM (.vcf)"
-            });
+          if (curTel) {
+            upsertContactRecord(curName || curTel, curTel, "", "Carnet / SIM (.vcf)");
           }
           curName = "";
           curTel = "";
@@ -1279,7 +1953,6 @@
           }
         });
 
-        writeStore(KEYS.contacts, contacts.slice(0, 300));
         renderTabView("contacts");
       };
       reader.readAsText(f);
@@ -1452,8 +2125,9 @@
           };
           reader.readAsDataURL(f);
         });
-  }
- const pubBtn = document.createElement("button");
+      }
+
+      const pubBtn = document.createElement("button");
       pubBtn.type = "button";
       pubBtn.textContent = "Publier";
       pubBtn.style.cssText =
@@ -1560,7 +2234,7 @@
           if (peerStatus) peerStatus.textContent = ch.lastMessage || "Groupe";
           switchTab("chats");
         } else {
-          openContactAndChat(ch.name, ch.phone || ch.id, "", false);
+          openContactAndChat(ch.name, ch.phone || ch.id, "");
         }
       });
     });
@@ -1587,20 +2261,13 @@
         ? contacts
             .map(function (c, idx) {
               const badge = (c.phone || "AM").replace(/\D/g, "").slice(-2) || "AM";
-              const waHref = buildWhatsAppInviteUrl(c.phone, c.name);
               return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 4px;border-bottom:1px solid #f0f2f5;">
-                <div data-ct-open="${idx}" style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;cursor:pointer;">
-                  <span style="width:40px;height:40px;border-radius:50%;background:#f0f2f5;color:#111b21;font-weight:700;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${badge}</span>
-                  <div style="min-width:0;">
-                    <div style="font-size:14px;font-weight:700;color:#111b21;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name || c.phone}</div>
-                    <div style="font-size:12px;color:#667781;">${c.phone} • ${c.source || "Africa Messenger"}</div>
-                  </div>
+              <div data-ct-open="${idx}" style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #f0f2f5;cursor:pointer;">
+                <span style="width:40px;height:40px;border-radius:50%;background:#f0f2f5;color:#111b21;font-weight:700;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${badge}</span>
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:14px;font-weight:700;color:#111b21;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name || c.phone}</div>
+                  <div style="font-size:12px;color:#667781;">${c.phone} • ${c.source || "Africa Messenger"}</div>
                 </div>
-                <a href="${waHref}" target="_blank" rel="noopener noreferrer"
-                  style="padding:6px 9px;border-radius:12px;background:#e7f8ee;color:#075e54;font-size:11px;font-weight:700;text-decoration:none;white-space:nowrap;flex-shrink:0;">
-                  WhatsApp + Invit
-                </a>
               </div>
             `;
             })
@@ -1629,6 +2296,10 @@
         </div>
 
         <div class="am-tab-panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:8px;background:#f0f2f5;border-radius:10px;">
+            <span style="font-size:12px;color:#111b21;">Inviter un proche à s'inscrire</span>
+            <button type="button" id="amCopyInviteContactsBtn" style="padding:6px 10px;border:none;border-radius:10px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Copier le lien</button>
+          </div>
           <div style="font-size:13px;font-weight:700;color:#667781;margin-bottom:6px;">Contacts sur Africa Messenger & Téléphone</div>
           ${contactRows}
         </div>
@@ -1637,10 +2308,16 @@
       box.querySelector("#amActNewGroup").addEventListener("click", openNewGroupModal);
       box.querySelector("#amActNewContact").addEventListener("click", openNewContactModal);
       box.querySelector("#amActPhoneImport").addEventListener("click", importContactsFromDeviceOrVcf);
+      const copyInCt = box.querySelector("#amCopyInviteContactsBtn");
+      if (copyInCt) {
+        copyInCt.addEventListener("click", function () {
+          copyInviteLink(copyInCt);
+        });
+      }
       box.querySelectorAll("[data-ct-open]").forEach(function (el) {
         el.addEventListener("click", function () {
           const c = contacts[Number(el.dataset.ctOpen)];
-          if (c) openContactAndChat(c.name, c.phone, c.country || "", false);
+          if (c) openContactAndChat(c.name, c.phone, c.country || "");
         });
       });
     } else if (tabName === "groups") {
@@ -1719,40 +2396,6 @@
         });
       });
 
-      box.querySelectorAll("[data-st-read]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          viewStatusFull(statuses[Number(btn.dataset.stRead)]);
-        });
-      });
-    } else if (tabName === "tools") {
-      const biz = readStore(KEYS.biz, {
-        brand: "Africa Messenger Business",
-        hours: "Lun–Sam • 08h00 – 21h00",
-        welcome: "Bienvenue sur Africa Messenger !"
-      });
-
-      box.innerHTML = `
-        <div class="am-tab-panel">
-          <div style="font-size:15px;font-weight:700;margin-bottom:4px;">Compte connecté</div>
-          <div style="font-size:12px;color:#667781;margin-bottom:10px;">
-            ${sess.name || "Utilisateur"} • ${sess.phone || ""} • ${sess.country || ""}
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button type="button" id="amToolAddCt" style="padding:8px 12px;border:none;border-radius:10px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">+ Nouveau contact</button>
-            <button type="button" id="amToolAddGrp" style="padding:8px 12px;border:none;border-radius:10px;background:#128c7e;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">+ Nouveau groupe</button>
-            <button type="button" id="amToolLogout" style="padding:8px 12px;border:none;border-radius:10px;background:#fdecea;color:#d93025;font-size:12px;font-weight:700;cursor:pointer;">Se déconnecter</button>
-          </div>
-        </div>
-
-        <div class="am-tab-panel">
-          <div style="font-size:15px;font-weight:700;margin-bottom:6px;">Outils Business</div>
-          <div style="font-size:13px;color:#111b21;margin-bottom:4px;"><strong>Entreprise :</strong> ${biz.brand}</div>
-          <div style="font-size:13px;color:#111b21;margin-bottom:4px;"><strong>Horaires :</strong> ${biz.hours}</div>
-          <div style="font-size:13px;color:#667781;margin-bottom:10px;"><strong>Accueil :</strong> ${biz.welcome}</div>
-          <button type="button" id="amToolQuickReplies" style="padding:8px 12px;border:none;border-radius:10px;background:#f0f2f5;color:#111b21;font-size:12px;font-weight:700;cursor:pointer;">⚡ Réponses rapides</button>
-        </div>
-      `;
-
       box.querySelector("#amToolAddCt").addEventListener("click", openNewContactModal);
       box.querySelector("#amToolAddGrp").addEventListener("click", openNewGroupModal);
       box.querySelector("#amToolLogout").addEventListener("click", logoutSession);
@@ -1786,7 +2429,7 @@
     const composer = document.getElementById("chatComposer");
     const filterBar = document.getElementById("amFilterBar");
     const strip = document.getElementById("amLiveContactsStrip");
-    const bridgeBar = document.getElementById("amWhatsAppBridgeBar");
+    const inviteBox = document.getElementById("amInviteBox");
 
     document.querySelectorAll("#amBottomNav .am-nav-btn").forEach(function (btn) {
       btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -1797,13 +2440,13 @@
       if (composer) composer.style.display = "";
       if (filterBar) filterBar.style.display = "";
       if (strip) strip.style.display = "";
-      if (bridgeBar && state.activePeerId) bridgeBar.style.display = "flex";
+      if (inviteBox && state.activePeerId) inviteBox.style.display = "flex";
     } else {
       if (messagesList) messagesList.style.display = "none";
       if (composer) composer.style.display = "none";
       if (filterBar) filterBar.style.display = "none";
       if (strip) strip.style.display = "none";
-      if (bridgeBar) bridgeBar.style.display = "none";
+      if (inviteBox) inviteBox.style.display = "none";
     }
 
     renderTabView(tabName);
@@ -1812,6 +2455,7 @@
   function openMainOverflow() {
     openModal("Options", function (body, _actions, close) {
       const items = [
+        { label: "📵 Appels manqués (Audio / Vidéo)", fn: function () { openMissedCallsModal("all"); } },
         { label: "👤 Nouveau contact (Nom & Numéro)", fn: openNewContactModal },
         { label: "👥 Nouveau groupe", fn: openNewGroupModal },
         { label: "📇 Contacts du téléphone (.vcf / Carnet)", fn: importContactsFromDeviceOrVcf },
@@ -1841,16 +2485,16 @@
   function openChatOverflow() {
     const { peerName } = getEls();
     const curName = (peerName && peerName.textContent.trim()) || "Contact";
-    const curPhone = state.activePeerId || "";
-    const waUrl = buildWhatsAppInviteUrl(curPhone, curName);
 
     openModal(curName, function (body, _actions, close) {
       body.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:8px;">
-          <a href="${waUrl}" target="_blank" rel="noopener noreferrer"
-            style="display:block;padding:10px 12px;border-radius:10px;background:#e7f8ee;color:#075e54;font-size:13px;font-weight:700;text-decoration:none;">
-            💬 Ouvrir WhatsApp + Lien d'invitation Africa Messenger
-          </a>
+          <button type="button" id="amChatMenuCopyLink" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #c8ebd6;background:#e7f8ee;color:#075e54;font-size:13px;font-weight:700;cursor:pointer;">
+            🔗 Copier le lien d'invitation Africa Messenger
+          </button>
+          <button type="button" id="amChatMenuMissed" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;font-size:13px;font-weight:600;cursor:pointer;">
+            📵 Appels manqués
+          </button>
           <button type="button" id="amChatMenuNewGrp" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;font-size:13px;font-weight:600;cursor:pointer;">
             👥 Nouveau groupe
           </button>
@@ -1862,6 +2506,13 @@
           </button>
         </div>
       `;
+      body.querySelector("#amChatMenuCopyLink").addEventListener("click", function (ev) {
+        copyInviteLink(ev.currentTarget);
+      });
+      body.querySelector("#amChatMenuMissed").addEventListener("click", function () {
+        close();
+        openMissedCallsModal("all");
+      });
       body.querySelector("#amChatMenuNewGrp").addEventListener("click", function () {
         close();
         openNewGroupModal();
@@ -1883,8 +2534,8 @@
     if (headerActions && !headerActions.dataset.amReady) {
       headerActions.dataset.amReady = "1";
       [
-        { label: "📞", title: "Appel audio", fn: function () { startCall(false); } },
-        { label: "📹", title: "Appel vidéo", fn: function () { startCall(true); } },
+        { label: "📞", title: "Appel audio", fn: function () { startWebRtcCall(false); } },
+        { label: "📹", title: "Appel vidéo", fn: function () { startWebRtcCall(true); } },
         { label: "⋮", title: "Options de discussion", fn: openChatOverflow }
       ].forEach(function (cfg) {
         const b = document.createElement("button");
@@ -2059,7 +2710,7 @@
       if (!bubble) return;
       ev.preventDefault();
       document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
-          if (el !== bubble) el.classList.remove("am-menu-open");
+        if (el !== bubble) el.classList.remove("am-menu-open");
       });
       bubble.classList.add("am-menu-open");
     });
@@ -2143,7 +2794,7 @@
 
     window.addEventListener("beforeunload", function () {
       syncActivity("");
-      endFullscreenCall();
+      hangupWebRtcCall(false);
     });
 
     window.africaMessengerSetPeer = watchPeerPresence;
@@ -2152,8 +2803,12 @@
   function startApp() {
     mountShellBars();
     mountOnboardingIfNeeded();
+    requestNotificationPermissionOnce();
+    updateMissedCallsBadge();
     normalizeBubbles(document.body);
     listenRemoteMessages();
+    listenRegisteredUsersAsContacts();
+    initWebRtcCallSignaling();
     bindEvents();
     syncComposerButtons();
   }
@@ -2163,4 +2818,4 @@
   } else {
     startApp();
   }
-})();  
+})();
