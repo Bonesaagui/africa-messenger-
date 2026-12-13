@@ -2174,5 +2174,30 @@
   });
   fixObserver.observe(document.body, { childList: true, subtree: true });
   setTimeout(bindBackArrowAndControls, 200);
+   window.amFormatPresenceStatus = function (d) {
+    if (!d) return "Hors ligne";
+    const last = Number(d.lastSeen || 0);
+    const recent = last > 0 && Date.now() - last < 120000;
+    if (d.activity === "recording_audio" || d.isRecordingVoice) {
+      return recent ? "Enregistre un message vocal..." : "Hors ligne";
+    }
+    if (d.activity === "typing" || d.isTyping) {
+      return recent ? "En train d'écrire..." : "Hors ligne";
+    }
+    if (d.online === true && recent) {
+      return "En ligne";
+    }
+    return last > 0 ? formatLastSeen(last) : "Hors ligne";
+  };
+
+  setInterval(function () {
+    const sess = getSession();
+    if (sess && sess.phone && hasDb() && document.visibilityState === "visible") {
+      db.collection("users")
+        .doc(String(sess.phone))
+        .set({ online: true, lastSeen: Date.now() }, { merge: true })
+        .catch(function () {});
+    }
+  }, 45000);
   })();
 
