@@ -89,19 +89,20 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script>
     (function initFirebaseForAfricaMessenger() {
-      const cfg = window.FIREBASE_CONFIG || window.firebaseConfig || {
-        apiKey: "VOTRE_API_KEY",
-        authDomain: "VOTRE_PROJECT_ID.firebaseapp.com",
-        projectId: "VOTRE_PROJECT_ID",
-        storageBucket: "VOTRE_PROJECT_ID.appspot.com",
-        messagingSenderId: "VOTRE_SENDER_ID",
-        appId: "VOTRE_APP_ID"
+      const firebaseConfig = {
+        apiKey: "AIzaSyDK_3ePKlfmpLSYO1_ZhGpGCXV3pWPUFLM",
+        authDomain: "africa-messenger-v2.firebaseapp.com",
+        projectId: "africa-messenger-v2",
+        storageBucket: "africa-messenger-v2.firebasestorage.app",
+        messagingSenderId: "1018681593577",
+        appId: "1:1018681593577:web:234a710a91d301f4c56a78",
+        measurementId: "G-74MLXKDK0C"
       };
-      if (typeof firebase !== "undefined" && cfg && cfg.apiKey && cfg.apiKey !== "VOTRE_API_KEY") {
+      if (typeof firebase !== "undefined") {
         if (!firebase.apps.length) {
-          firebase.initializeApp(cfg);
+          firebase.initializeApp(firebaseConfig);
         }
-        if (typeof window.db === "undefined" && typeof firebase.firestore === "function") {
+        if (typeof firebase.firestore === "function") {
           window.db = firebase.firestore();
         }
       }
@@ -109,4 +110,5 @@
   </script>
   <script src="./app.js" defer></script>
 </body>
-</html>
+  </html>
+  
