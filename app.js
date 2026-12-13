@@ -1606,7 +1606,7 @@
   const mo = new MutationObserver(() => injectSignupAndLogoutButtons());
   mo.observe(document.body, { childList: true, subtree: true });
   setTimeout(injectSignupAndLogoutButtons, 250);
-})();
+
 /* Africa Messenger — app.js (Partie 4 : Statuts 24h, Profil photo, Groupes & Accusés avancés) */
 (() => {
   "use strict";
@@ -2167,4 +2167,66 @@
   } else {
     setTimeout(initPart4Extensions, 200);
   }
+/* Africa Messenger — Réparation d'affichage et sécurité d'initialisation */
+(() => {
+  "use strict";
+
+  function repairAfricaMessengerLayout() {
+    try {
+      const core = window.AfricaMessengerCore;
+      const messagesList = document.getElementById("messagesList");
+      const composer = document.getElementById("chatComposer");
+      const bottomNav = document.getElementById("amBottomNav");
+      const peerNameEl = document.getElementById("peerName");
+      const peerStatusEl = document.getElementById("peerStatus");
+
+      const hasActivePeer = Boolean(core && core.state && core.state.activeView === "chat" && core.state.activePeer);
+
+      if (!hasActivePeer) {
+        if (composer) composer.style.display = "none";
+        if (bottomNav) bottomNav.style.display = "flex";
+        if (peerNameEl && (!peerNameEl.textContent || peerNameEl.textContent.trim() === "")) {
+          peerNameEl.textContent = "Africa Messenger";
+        }
+        if (peerStatusEl && (!peerStatusEl.textContent || peerStatusEl.textContent.trim() === "")) {
+          peerStatusEl.textContent = "Discussions";
+        }
+
+        if (messagesList && messagesList.children.length === 0) {
+          if (typeof window.amShowHomeView === "function") {
+            window.amShowHomeView();
+          } else {
+            messagesList.innerHTML = `
+              <div style="padding:20px;text-align:center;color:#374151;font-size:14px;">
+                <div style="font-weight:700;margin-bottom:8px;">Africa Messenger prêt</div>
+                <button type="button" onclick="location.reload()" style="padding:8px 14px;border:none;border-radius:8px;background:#128c7e;color:#fff;font-weight:600;cursor:pointer;">
+                  Actualiser l'affichage
+                </button>
+              </div>
+            `;
+          }
+        }
+      } else {
+        if (composer) composer.style.display = "flex";
+        if (bottomNav) bottomNav.style.display = "none";
+      }
+    } catch (err) {
+      console.warn("Réparation layout :", err);
+    }
+  }
+
+  window.addEventListener("error", () => {
+    setTimeout(repairAfricaMessengerLayout, 150);
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      setTimeout(repairAfricaMessengerLayout, 300);
+      setTimeout(repairAfricaMessengerLayout, 1000);
+    });
+  } else {
+    setTimeout(repairAfricaMessengerLayout, 300);
+    setTimeout(repairAfricaMessengerLayout, 1000);
+  }
 })();
+                
