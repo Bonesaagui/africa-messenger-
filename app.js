@@ -2003,4 +2003,176 @@
   } else {
     startApp();
   }
-})();
+  function resolveChatDom() {
+    const messagesList =
+      document.getElementById("messagesList") ||
+      document.querySelector(".messages-list, #chatMessages, [data-messages-list]");
+    const messageInput =
+      document.getElementById("messageInput") ||
+      document.querySelector("input[type='text'], textarea, #chatInput");
+    const sendBtn =
+      document.getElementById("sendMessageBtn") ||
+      document.querySelector("#sendBtn, [data-send-message], .send-btn");
+    const voiceBtn =
+      document.getElementById("voiceRecordBtn") ||
+      document.querySelector("#voiceBtn, [data-voice-record], .voice-btn");
+    const attachBtn =
+      document.getElementById("attachBtn") ||
+      document.querySelector("[data-attach], .attach-btn");
+    const chatMain =
+      document.getElementById("chatMain") ||
+      (messagesList ? messagesList.parentElement : null);
+
+    return { messagesList, messageInput, sendBtn, voiceBtn, attachBtn, chatMain };
+  }
+
+  function appendBubbleSafely(bubbleEl) {
+    const { messagesList, chatMain } = resolveChatDom();
+    if (!messagesList || !bubbleEl) return;
+
+    const screenBox = document.getElementById("amScreenView");
+    if (screenBox) screenBox.style.display = "none";
+
+    messagesList.style.display = "flex";
+    messagesList.style.flexDirection = "column";
+    messagesList.style.gap = "8px";
+    messagesList.style.padding = "10px";
+
+    const msgId = bubbleEl.dataset.msgId;
+    if (msgId && messagesList.querySelector('[data-msg-id="' + msgId + '"]')) {
+      return;
+    }
+
+    messagesList.appendChild(bubbleEl);
+    if (chatMain) chatMain.scrollTop = chatMain.scrollHeight;
+    messagesList.scrollTop = messagesList.scrollHeight;
+  }
+
+  function leaveCurrentChatToList() {
+    state.activePeerId = "";
+    state.activePeerName = "";
+    state.activePeerCountry = "";
+    state.activeGroupId = "";
+    state.activeGroupName = "";
+    if (typeof clearReplyOrEdit === "function") clearReplyOrEdit();
+
+    const { peerName, peerStatus } = getEls();
+    const sess = getSession() || {};
+    if (peerName) peerName.textContent = "Africa Messenger";
+    if (peerStatus) peerStatus.textContent = sess.phone || "En ligne";
+
+    switchTab("contacts");
+  }
+
+  function bindBackArrowAndControls() {
+    const headerCandidates = document.querySelectorAll(
+      "#chatHeader button, .chat-header button, header button, .back-btn, #backBtn"
+    );
+    headerCandidates.forEach(function (btn) {
+      const txt = (btn.textContent || "").trim();
+      const aria = (btn.getAttribute("aria-label") || "").toLowerCase();
+      const title = (btn.title || "").toLowerCase();
+      const isBack =
+        txt === "←" ||
+        txt === "‹" ||
+        aria.indexOf("retour") !== -1 ||
+        aria.indexOf("back") !== -1 ||
+        title.indexOf("retour") !== -1 ||
+        title.indexOf("back") !== -1 ||
+        btn.classList.contains("back-btn") ||
+        btn.id === "backBtn";
+
+      if (isBack && !btn.dataset.amBackBound) {
+        btn.dataset.amBackBound = "1";
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          leaveCurrentChatToList();
+        });
+      }
+    });
+
+    const { messageInput, sendBtn, voiceBtn, attachBtn } = resolveChatDom();
+
+    if (messageInput && !messageInput.dataset.amFixBound) {
+      messageInput.dataset.amFixBound = "1";
+      messageInput.addEventListener("input", function () {
+        if (sendBtn && voiceBtn) {
+          const hasVal = messageInput.value.trim().length > 0;
+          sendBtn.style.display = hasVal ? "inline-flex" : "none";
+          voiceBtn.style.display = hasVal ? "none" : "inline-flex";
+        }
+      });
+      messageInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+          ev.preventDefault();
+          const txt = messageInput.value.trim();
+          if (!txt) return;
+          const localBubble = createMessageBubble({
+            id: "local_" + Date.now(),
+            senderId: getMyId() || "me",
+            senderName: getMyDisplayName(),
+            text: txt,
+            time: formatTime(),
+            replyTo: state.replyTo,
+            outgoing: true
+          });
+          appendBubbleSafely(localBubble);
+          handleSendText();
+        }
+      });
+    }
+
+    if (sendBtn && !sendBtn.dataset.amFixBound) {
+      sendBtn.dataset.amFixBound = "1";
+      sendBtn.addEventListener("click", function () {
+        const txt = messageInput ? messageInput.value.trim() : "";
+        if (!txt) return;
+        const localBubble = createMessageBubble({
+          id: "local_" + Date.now(),
+          senderId: getMyId() || "me",
+          senderName: getMyDisplayName(),
+          text: txt,
+          time: formatTime(),
+          replyTo: state.replyTo,
+          outgoing: true
+        });
+        appendBubbleSafely(localBubble);
+      });
+    }
+
+    if (voiceBtn && !voiceBtn.dataset.amFixBound) {
+      voiceBtn.dataset.amFixBound = "1";
+      voiceBtn.addEventListener("click", function () {
+        setTimeout(function () {
+          if (!state.isRecording && state.audioChunks && state.audioChunks.length) {
+            const dur = (Date.now() - (state.recordStartTime || Date.now())) / 1000;
+            const blob = new Blob(state.audioChunks, { type: "audio/webm" });
+            const url = URL.createObjectURL(blob);
+            const vBubble = createMessageBubble({
+              id: "voice_" + Date.now(),
+              senderId: getMyId() || "me",
+              senderName: getMyDisplayName(),
+              audioUrl: url,
+              durationSec: dur,
+              time: formatTime(),
+              outgoing: true
+            });
+            appendBubbleSafely(vBubble);
+          }
+        }, 250);
+      });
+    }
+
+    if (attachBtn && !attachBtn.dataset.amFixBound) {
+      attachBtn.dataset.amFixBound = "1";
+    }
+  }
+
+  const fixObserver = new MutationObserver(function () {
+    bindBackArrowAndControls();
+  });
+  fixObserver.observe(document.body, { childList: true, subtree: true });
+  setTimeout(bindBackArrowAndControls, 200);
+  })();
+
