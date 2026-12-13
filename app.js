@@ -1441,5 +1441,730 @@
   } else {
     initAfricaMessenger();
   }
+(() => {
+  "use strict";
+
+  const COUNTRY_CODES = [
+    { name: "Bénin", dial: "229", flag: "🇧🇯" },
+    { name: "Côte d'Ivoire", dial: "225", flag: "🇨🇮" },
+    { name: "Togo", dial: "228", flag: "🇹🇬" },
+    { name: "Sénégal", dial: "221", flag: "🇸🇳" },
+    { name: "Burkina Faso", dial: "226", flag: "🇧🇫" },
+    { name: "Mali", dial: "223", flag: "🇲🇱" },
+    { name: "Niger", dial: "227", flag: "🇳🇪" },
+    { name: "Cameroun", dial: "237", flag: "🇨🇲" },
+    { name: "Nigeria", dial: "234", flag: "🇳🇬" },
+    { name: "Ghana", dial: "233", flag: "🇬🇭" },
+    { name: "RD Congo", dial: "243", flag: "🇨🇩" },
+    { name: "France", dial: "33", flag: "🇫🇷" }
+  ];
+
+  function buildCountryOptionsHtml(selectedDial = "229") {
+    return COUNTRY_CODES.map((c) => {
+      const sel = c.dial === selectedDial ? " selected" : "";
+      return `<option value="${c.dial}"${sel}>${c.flag} ${c.name} (+${c.dial})</option>`;
+    }).join("");
+  }
+
+  function combineDialAndPhone(dialCode, rawNumber) {
+    const cleanDial = String(dialCode || "229").replace(/\D+/g, "");
+    let digits = String(rawNumber || "").replace(/\D+/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("00")) digits = digits.slice(2);
+    if (!digits.startsWith(cleanDial)) {
+      digits = cleanDial + digits.replace(/^0+/, "");
+    }
+    if (typeof window.AfricaMessengerCore?.normalizePhoneKey === "function") {
+      return window.AfricaMessengerCore.normalizePhoneKey(digits);
+    }
+    return digits;
+  }
+
+  function openCountrySignupModal(isForcedLogout = false) {
+    const html = `
+      <p style="font-size:13px;color:#374151;margin-bottom:10px;">
+        ${isForcedLogout ? "Vous êtes déconnecté. Connectez-vous ou inscrivez-vous avec votre pays :" : "Inscription / Connexion avec indicatif pays :"}
+      </p>
+      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Nom ou pseudo</label>
+      <input id="amSignupName" type="text" placeholder="Ex. Alphonse" style="width:100%;padding:8px;margin-bottom:10px;border:1px solid #d1d5db;border-radius:8px;" />
+      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Pays & indicatif</label>
+      <select id="amSignupCountry" style="width:100%;padding:8px;margin-bottom:10px;border:1px solid #d1d5db;border-radius:8px;background:#fff;">
+        ${buildCountryOptionsHtml("229")}
+      </select>
+      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Numéro de téléphone</label>
+      <input id="amSignupPhone" type="tel" placeholder="Ex. 0150696667" style="width:100%;padding:8px;border:1px solid #d1d5db;border-radius:8px;" />
+    `;
+
+    const actions = [];
+    if (!isForcedLogout) {
+      actions.push({ label: "Fermer", className: "modal-btn secondary" });
+    }
+    actions.push({
+      label: "Valider l'inscription",
+      className: "modal-btn primary",
+      onClick: async (bodyEl) => {
+        const nameVal = (bodyEl.querySelector("#amSignupName")?.value || "").trim();
+        const dialVal = bodyEl.querySelector("#amSignupCountry")?.value || "229";
+        const phoneVal = bodyEl.querySelector("#amSignupPhone")?.value || "";
+        const normPhone = combineDialAndPhone(dialVal, phoneVal);
+        if (!normPhone) return;
+
+        const core = window.AfricaMessengerCore;
+        const displayName = nameVal || (core ? core.formatDisplayPhone(normPhone) : "+" + normPhone);
+        const userObj = {
+          id: normPhone,
+          phoneNumber: normPhone,
+          phone: normPhone,
+          countryDial: dialVal,
+          displayName,
+          name: displayName,
+          aboutText: "Disponible sur Africa Messenger",
+          online: true,
+          lastSeen: Date.now()
+        };
+
+        try {
+          localStorage.setItem(core?.constants?.STORAGE_USER_KEY || "am_current_user_v2", JSON.stringify(userObj));
+        } catch (_) {}
+
+        if (core?.state) {
+          core.state.currentUser = userObj;
+        }
+        if (typeof window.amSyncPresence === "function") {
+          await window.amSyncPresence(true);
+        }
+        if (typeof window.amShowHomeView === "function") {
+          window.amShowHomeView();
+        }
+      }
+    });
+
+    if (typeof window.amOpenModal === "function") {
+      window.amOpenModal("Inscription Africa Messenger", html, actions);
+    }
+  }
+
+  async function logoutCurrentUser() {
+    const core = window.AfricaMessengerCore;
+    const db = typeof window.amGetDb === "function" ? window.amGetDb() : null;
+    const current = core?.state?.currentUser;
+    const userId = current
+      ? (core?.normalizePhoneKey ? core.normalizePhoneKey(current.phoneNumber || current.phone || current.id) : current.id)
+      : "";
+
+    if (db && userId) {
+      try {
+        await db.collection("users").doc(userId).set(
+          {
+            online: false,
+            lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+      } catch (_) {}
+    }
+
+    try {
+      localStorage.removeItem(core?.constants?.STORAGE_USER_KEY || "am_current_user_v2");
+    } catch (_) {}
+
+    if (core?.state) {
+      core.state.currentUser = null;
+    }
+
+    openCountrySignupModal(true);
+  }
+
+  function injectSignupAndLogoutButtons() {
+    const messagesList = document.getElementById("messagesList");
+    if (!messagesList) return;
+
+    const editProfileBtn = document.getElementById("amEditProfileBtn");
+    if (editProfileBtn && !document.getElementById("amCountrySignupBtn")) {
+      const signupBtn = document.createElement("button");
+      signupBtn.type = "button";
+      signupBtn.id = "amCountrySignupBtn";
+      signupBtn.textContent = "S'inscrire avec indicatif pays";
+      signupBtn.style.cssText =
+        "padding:11px;border:1px solid #128c7e;border-radius:10px;background:#ecfdf5;color:#065f46;font-weight:600;cursor:pointer;";
+      signupBtn.addEventListener("click", () => openCountrySignupModal(false));
+      editProfileBtn.parentElement.insertBefore(signupBtn, editProfileBtn.nextSibling);
+    }
+
+    if (editProfileBtn && !document.getElementById("amLogoutBtn")) {
+      const logoutBtn = document.createElement("button");
+      logoutBtn.type = "button";
+      logoutBtn.id = "amLogoutBtn";
+      logoutBtn.textContent = "Se déconnecter";
+      logoutBtn.style.cssText =
+        "padding:11px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:600;cursor:pointer;margin-top:4px;";
+      logoutBtn.addEventListener("click", logoutCurrentUser);
+      editProfileBtn.parentElement.appendChild(logoutBtn);
+    }
+  }
+
+  const mo = new MutationObserver(() => injectSignupAndLogoutButtons());
+  mo.observe(document.body, { childList: true, subtree: true });
+  setTimeout(injectSignupAndLogoutButtons, 250);
 })();
-        
+/* Africa Messenger — app.js (Partie 4 : Statuts 24h, Profil photo, Groupes & Accusés avancés) */
+(() => {
+  "use strict";
+
+  const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
+  const extState = {
+    statuses: [],
+    groups: [],
+    activeGroup: null,
+    lastMessagesByThread: new Map(),
+    unsubStatuses: null,
+    unsubGroups: null,
+    unsubAllRecentMsgs: null
+  };
+
+  function getDbSafe() {
+    if (typeof window.amGetDb === "function") return window.amGetDb();
+    return window.db || null;
+  }
+
+  function getCoreSafe() {
+    return window.AfricaMessengerCore || null;
+  }
+
+  function normPhoneSafe(val) {
+    const core = getCoreSafe();
+    if (core && typeof core.normalizePhoneKey === "function") {
+      return core.normalizePhoneKey(val);
+    }
+    return String(val || "").replace(/\D+/g, "");
+  }
+
+  function dispPhoneSafe(val) {
+    const core = getCoreSafe();
+    if (core && typeof core.formatDisplayPhone === "function") {
+      return core.formatDisplayPhone(val);
+    }
+    const n = normPhoneSafe(val);
+    return n ? "+" + n : String(val || "");
+  }
+
+  function escSafe(s) {
+    const core = getCoreSafe();
+    if (core && typeof core.escapeHtml === "function") return core.escapeHtml(s);
+    return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function getMeSafe() {
+    const core = getCoreSafe();
+    if (core?.state?.currentUser) return core.state.currentUser;
+    try {
+      const raw = localStorage.getItem("am_current_user_v2");
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return { id: "2290150696667", phoneNumber: "2290150696667", displayName: "Utilisateur Africa Messenger" };
+  }
+
+  function getMyIdSafe() {
+    const me = getMeSafe();
+    return normPhoneSafe(me?.phoneNumber || me?.phone || me?.id);
+  }
+
+  function compressImageToDataUrl(file, maxSize = 480, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+      if (!file) return reject(new Error("Aucun fichier"));
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          let w = img.width;
+          let h = img.height;
+          if (w > h && w > maxSize) {
+            h = Math.round((h * maxSize) / w);
+            w = maxSize;
+          } else if (h >= w && h > maxSize) {
+            w = Math.round((w * maxSize) / h);
+            h = maxSize;
+          }
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.onerror = reject;
+        img.src = ev.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // --- 1. PHOTO DE PROFIL & STATUTS 24H ---
+  async function updateMyAvatar(file) {
+    const db = getDbSafe();
+    const myId = getMyIdSafe();
+    const me = getMeSafe();
+    if (!myId || !file) return;
+
+    const avatarDataUrl = await compressImageToDataUrl(file, 240, 0.75);
+    const updatedUser = { ...me, avatarUrl: avatarDataUrl };
+
+    const core = getCoreSafe();
+    if (core?.state) core.state.currentUser = updatedUser;
+    try {
+      localStorage.setItem(core?.constants?.STORAGE_USER_KEY || "am_current_user_v2", JSON.stringify(updatedUser));
+    } catch (_) {}
+
+    if (db) {
+      await db.collection("users").doc(myId).set(
+        {
+          avatarUrl: avatarDataUrl,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      );
+    }
+
+    const avatarImg = document.getElementById("peerAvatarImg");
+    const avatarSvg = document.getElementById("peerAvatarSvg");
+    if (avatarImg && avatarSvg) {
+      avatarImg.src = avatarDataUrl;
+      avatarImg.style.display = "block";
+      avatarSvg.style.display = "none";
+    }
+  }
+
+  function startStatusesListener() {
+    const db = getDbSafe();
+    if (!db) return;
+    if (extState.unsubStatuses) extState.unsubStatuses();
+
+    extState.unsubStatuses = db.collection("statuses").onSnapshot((snap) => {
+      const now = Date.now();
+      const list = [];
+      snap.forEach((doc) => {
+        const d = doc.data() || {};
+        const createdMs = d.createdAt?.toMillis ? d.createdAt.toMillis() : (Number(d.clientTs) || 0);
+        if (createdMs && now - createdMs > STATUS_TTL_MS) return;
+        list.push({ id: doc.id, ...d, createdMs });
+      });
+      list.sort((a, b) => b.createdMs - a.createdMs);
+      extState.statuses = list;
+      renderStatusesBarInHome();
+    });
+  }
+
+  async function publishNewStatus(textValue, fileObj) {
+    const db = getDbSafe();
+    const myId = getMyIdSafe();
+    const me = getMeSafe();
+    if (!db || !myId) return;
+
+    let imageDataUrl = "";
+    if (fileObj) {
+      imageDataUrl = await compressImageToDataUrl(fileObj, 640, 0.72);
+    }
+    const cleanText = String(textValue || "").trim();
+    if (!cleanText && !imageDataUrl) return;
+
+    await db.collection("statuses").add({
+      ownerId: myId,
+      ownerName: me.displayName || me.name || dispPhoneSafe(myId),
+      text: cleanText,
+      imageDataUrl,
+      clientTs: Date.now(),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+
+  function openStatusesModal() {
+    const activeList = extState.statuses;
+    const itemsHtml = activeList.length
+      ? activeList
+          .map((st) => {
+            const imgPart = st.imageDataUrl
+              ? `<img src="${st.imageDataUrl}" alt="Statut" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px;margin-top:6px;" />`
+              : "";
+            return `
+              <div style="padding:10px;border:1px solid #e5e7eb;border-radius:10px;margin-bottom:8px;background:#fff;">
+                <div style="font-weight:700;font-size:13px;color:#111827;">${escSafe(st.ownerName || dispPhoneSafe(st.ownerId))}</div>
+                ${st.text ? `<div style="font-size:13px;color:#374151;margin-top:4px;">${escSafe(st.text)}</div>` : ""}
+                ${imgPart}
+              </div>
+            `;
+          })
+          .join("")
+      : `<p style="font-size:13px;color:#6b7280;">Aucun statut actif dans les dernières 24h.</p>`;
+
+    const bodyHtml = `
+      <div style="margin-bottom:12px;padding:10px;background:#f9fafb;border-radius:10px;border:1px solid #e5e7eb;">
+        <div style="font-size:12px;font-weight:700;color:#128c7e;margin-bottom:6px;">Publier un statut (24h)</div>
+        <input id="amStatusTextInput" type="text" placeholder="Ex. Disponible aujourd'hui..." style="width:100%;padding:8px;margin-bottom:8px;border:1px solid #d1d5db;border-radius:8px;" />
+        <input id="amStatusImgInput" type="file" accept="image/*" style="width:100%;font-size:12px;" />
+      </div>
+      <div style="max-height:240px;overflow-y:auto;">${itemsHtml}</div>
+    `;
+
+    if (typeof window.amOpenModal === "function") {
+      window.amOpenModal("Statuts 24h", bodyHtml, [
+        { label: "Fermer", className: "modal-btn secondary" },
+        {
+          label: "Publier",
+          className: "modal-btn primary",
+          onClick: async (bodyEl) => {
+            const t = bodyEl.querySelector("#amStatusTextInput")?.value || "";
+            const f = bodyEl.querySelector("#amStatusImgInput")?.files?.[0] || null;
+            await publishNewStatus(t, f);
+          }
+        }
+      ]);
+    }
+  }
+
+  function renderStatusesBarInHome() {
+    const messagesList = document.getElementById("messagesList");
+    const composer = document.getElementById("chatComposer");
+    const isChatOpen = composer && composer.style.display === "flex";
+    if (!messagesList || isChatOpen) return;
+
+    let bar = document.getElementById("amStatusesStrip");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "amStatusesStrip";
+      bar.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:#f0fdf4;border-bottom:1px solid #dcfce7;cursor:pointer;";
+      bar.addEventListener("click", openStatusesModal);
+      messagesList.insertBefore(bar, messagesList.firstChild);
+    }
+
+    const count = extState.statuses.length;
+    bar.innerHTML = `
+      <span style="font-size:12px;font-weight:700;color:#065f46;">🟢 Statuts 24h (${count}) — Voir ou publier</span>
+      <span style="font-size:12px;color:#128c7e;font-weight:600;">Ouvrir ›</span>
+    `;
+  }
+
+  // --- 2. GROUPES DE DISCUSSION ---
+  function startGroupsListener() {
+    const db = getDbSafe();
+    const myId = getMyIdSafe();
+    if (!db || !myId) return;
+    if (extState.unsubGroups) extState.unsubGroups();
+
+    extState.unsubGroups = db
+      .collection("groups")
+      .where("members", "array-contains", myId)
+      .onSnapshot((snap) => {
+        const list = [];
+        snap.forEach((doc) => {
+          list.push({ id: doc.id, ...doc.data() });
+        });
+        extState.groups = list;
+        renderGroupsSectionInHome();
+      });
+  }
+
+  function openCreateGroupModal() {
+    const myId = getMyIdSafe();
+    const bodyHtml = `
+      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Nom du groupe</label>
+      <input id="amGroupNameInput" type="text" placeholder="Ex. Équipe Projet" style="width:100%;padding:8px;margin-bottom:10px;border:1px solid #d1d5db;border-radius:8px;" />
+      <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Membres (numéros séparés par des virgules)</label>
+      <input id="amGroupMembersInput" type="text" placeholder="Ex. 2290150998464, 2290191457371" style="width:100%;padding:8px;border:1px solid #d1d5db;border-radius:8px;" />
+    `;
+
+    if (typeof window.amOpenModal === "function") {
+      window.amOpenModal("Nouveau groupe", bodyHtml, [
+        { label: "Annuler", className: "modal-btn secondary" },
+        {
+          label: "Créer le groupe",
+          className: "modal-btn primary",
+          onClick: async (bodyEl) => {
+            const db = getDbSafe();
+            if (!db || !myId) return;
+            const gName = (bodyEl.querySelector("#amGroupNameInput")?.value || "").trim() || "Groupe Africa Messenger";
+            const rawMembers = (bodyEl.querySelector("#amGroupMembersInput")?.value || "").split(",");
+            const membersSet = new Set([myId]);
+            rawMembers.forEach((m) => {
+              const k = normPhoneSafe(m);
+              if (k) membersSet.add(k);
+            });
+            const members = Array.from(membersSet);
+            const threadId = "group__" + Date.now() + "__" + myId;
+
+            await db.collection("groups").add({
+              name: gName,
+              threadId,
+              createdBy: myId,
+              members,
+              createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+          }
+        }
+      ]);
+    }
+  }
+
+  function openGroupChat(group) {
+    const core = getCoreSafe();
+    if (!core || !group) return;
+
+    extState.activeGroup = group;
+    core.state.activeView = "chat";
+    core.state.activePeer = {
+      id: group.id,
+      phoneNumber: group.threadId,
+      phone: group.threadId,
+      displayName: "👥 " + (group.name || "Groupe"),
+      isGroup: true,
+      members: group.members || []
+    };
+    core.state.activeThreadId = group.threadId;
+
+    const composer = document.getElementById("chatComposer");
+    const bottomNav = document.getElementById("amBottomNav");
+    const peerNameEl = document.getElementById("peerName");
+    const peerStatusEl = document.getElementById("peerStatus");
+    const backBtn = document.getElementById("backBtn");
+
+    if (composer) composer.style.display = "flex";
+    if (bottomNav) bottomNav.style.display = "none";
+    if (backBtn) backBtn.style.display = "inline-flex";
+    if (peerNameEl) peerNameEl.textContent = "👥 " + (group.name || "Groupe");
+    if (peerStatusEl) peerStatusEl.textContent = `${(group.members || []).length} membres`;
+
+    const db = getDbSafe();
+    if (core.state.unsubMessages) {
+      core.state.unsubMessages();
+      core.state.unsubMessages = null;
+    }
+
+    if (db && group.threadId) {
+      core.state.unsubMessages = db
+        .collection("messages")
+        .where("threadId", "==", group.threadId)
+        .onSnapshot((snap) => {
+          const items = [];
+          snap.forEach((doc) => items.push({ id: doc.id, ...doc.data() }));
+          items.sort((a, b) => {
+            const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : (Number(a.clientTs) || 0);
+            const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : (Number(b.clientTs) || 0);
+            return ta - tb;
+          });
+          const listEl = document.getElementById("messagesList");
+          if (!listEl) return;
+          const myId = getMyIdSafe();
+          listEl.innerHTML = items
+            .filter((m) => !m.deletedForEveryone)
+            .map((m) => {
+              const isMine = normPhoneSafe(m.senderId) === myId;
+              const senderLabel = isMine ? "Moi" : escSafe(m.senderName || dispPhoneSafe(m.senderId));
+              return `
+                <div style="display:flex;justify-content:${isMine ? "flex-end" : "flex-start"};margin:6px 12px;">
+                  <div style="max-width:80%;padding:8px 11px;border-radius:12px;background:${isMine ? "#dcf8c6" : "#fff"};border:1px solid #e5e7eb;">
+                    <div style="font-size:11px;font-weight:700;color:#128c7e;margin-bottom:2px;">${senderLabel}</div>
+                    <div style="font-size:14px;color:#111827;white-space:pre-wrap;">${escSafe(m.text || (m.type === "audio" ? "🎤 Message vocal" : ""))}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+        });
+    }
+  }
+
+  function renderGroupsSectionInHome() {
+    const messagesList = document.getElementById("messagesList");
+    const composer = document.getElementById("chatComposer");
+    const isChatOpen = composer && composer.style.display === "flex";
+    if (!messagesList || isChatOpen) return;
+
+    let grpBox = document.getElementById("amGroupsSection");
+    if (!grpBox) {
+      grpBox = document.createElement("div");
+      grpBox.id = "amGroupsSection";
+      grpBox.style.cssText = "padding:8px 12px;border-bottom:1px solid #e5e7eb;background:#fafafa;";
+      messagesList.appendChild(grpBox);
+    }
+
+    const rowsHtml = extState.groups.length
+      ? extState.groups
+          .map(
+            (g) => `
+          <div class="am-grp-item" data-gid="${escSafe(g.id)}" style="padding:8px 6px;border-top:1px solid #f3f4f6;display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
+            <span style="font-weight:600;font-size:14px;color:#111827;">👥 ${escSafe(g.name || "Groupe")}</span>
+            <span style="font-size:12px;color:#6b7280;">${(g.members || []).length} membres</span>
+          </div>
+        `
+          )
+          .join("")
+      : `<div style="font-size:12px;color:#6b7280;padding:4px 0;">Aucun groupe créé.</div>`;
+
+    grpBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <span style="font-size:12px;font-weight:700;color:#374151;">Groupes (${extState.groups.length})</span>
+        <button type="button" id="amCreateGroupBtn" style="padding:4px 9px;border:1px solid #128c7e;border-radius:7px;background:#fff;color:#128c7e;font-size:11px;font-weight:600;cursor:pointer;">+ Groupe</button>
+      </div>
+      ${rowsHtml}
+    `;
+
+    const createBtn = document.getElementById("amCreateGroupBtn");
+    if (createBtn) createBtn.addEventListener("click", openCreateGroupModal);
+
+    grpBox.querySelectorAll(".am-grp-item").forEach((el) => {
+      el.addEventListener("click", () => {
+        const g = extState.groups.find((x) => x.id === el.dataset.gid);
+        if (g) openGroupChat(g);
+      });
+    });
+  }
+
+  // --- 3. ACCUSÉS DE RÉCEPTION / LECTURE & DERNIER MESSAGE ---
+  function startReceiptsAndPreviewsListener() {
+    const db = getDbSafe();
+    const myId = getMyIdSafe();
+    if (!db || !myId) return;
+    if (extState.unsubAllRecentMsgs) extState.unsubAllRecentMsgs();
+
+    extState.unsubAllRecentMsgs = db.collection("messages").onSnapshot((snap) => {
+      const latestMap = new Map();
+      snap.forEach((doc) => {
+        const d = doc.data() || {};
+        const participants = Array.isArray(d.participants) ? d.participants : [];
+        const isInvolved =
+          participants.includes(myId) ||
+          normPhoneSafe(d.senderId) === myId ||
+          normPhoneSafe(d.recipientId) === myId;
+        if (!isInvolved || d.deletedForEveryone) return;
+
+        const ts = d.createdAt?.toMillis ? d.createdAt.toMillis() : (Number(d.clientTs) || 0);
+        const tid = d.threadId || "";
+        if (tid) {
+          const prev = latestMap.get(tid);
+          if (!prev || ts >= prev.ts) {
+            latestMap.set(tid, {
+              ts,
+              text: d.type === "audio" ? "🎤 Message vocal" : (d.text || ""),
+              senderId: normPhoneSafe(d.senderId),
+              read: Boolean(d.read || d.seen),
+              delivered: Boolean(d.delivered || d.read || d.seen)
+            });
+          }
+        }
+
+        if (normPhoneSafe(d.recipientId) === myId && !d.delivered) {
+          db.collection("messages").doc(doc.id).update({ delivered: true }).catch(() => {});
+        }
+      });
+
+      extState.lastMessagesByThread = latestMap;
+      enhancePeerRowsWithLastMessage();
+      enhanceCurrentChatTicks();
+    });
+  }
+
+  function enhanceCurrentChatTicks() {
+    const core = getCoreSafe();
+    const db = getDbSafe();
+    const myId = getMyIdSafe();
+    if (!core || core.state.activeView !== "chat" || !core.state.activeThreadId) return;
+
+    if (db && myId) {
+      db.collection("messages")
+        .where("threadId", "==", core.state.activeThreadId)
+        .where("recipientId", "==", myId)
+        .get()
+        .then((qs) => {
+          qs.forEach((doc) => {
+            const data = doc.data() || {};
+            if (!data.read && !data.seen) {
+              doc.ref.update({ read: true, seen: true, delivered: true }).catch(() => {});
+            }
+          });
+        })
+        .catch(() => {});
+    }
+  }
+
+  function enhancePeerRowsWithLastMessage() {
+    const core = getCoreSafe();
+    const myId = getMyIdSafe();
+    if (!core || !myId) return;
+
+    document.querySelectorAll(".am-peer-row").forEach((row) => {
+      const peerId = normPhoneSafe(row.dataset.peerId);
+      if (!peerId || typeof core.getDirectThreadId !== "function") return;
+      const tid = core.getDirectThreadId(myId, peerId);
+      const last = extState.lastMessagesByThread.get(tid);
+      if (!last || !last.text) return;
+
+      let subEl = row.querySelector(".am-last-msg-preview");
+      if (!subEl) {
+        subEl = document.createElement("div");
+        subEl.className = "am-last-msg-preview";
+        subEl.style.cssText = "font-size:12px;color:#4b5563;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+        const leftCol = row.firstElementChild;
+        if (leftCol) leftCol.appendChild(subEl);
+      }
+
+      const tick = last.senderId === myId ? (last.read ? "✓✓ " : last.delivered ? "✓✓ " : "✓ ") : "";
+      subEl.textContent = `${tick}${last.text}`;
+      if (last.senderId === myId && last.read) {
+        subEl.style.color = "#0284c7";
+      } else {
+        subEl.style.color = "#4b5563";
+      }
+    });
+  }
+
+  function injectProfileAvatarUploaderInTools() {
+    const editBtn = document.getElementById("amEditProfileBtn");
+    if (!editBtn || document.getElementById("amAvatarUploadWrap")) return;
+
+    const wrap = document.createElement("div");
+    wrap.id = "amAvatarUploadWrap";
+    wrap.style.cssText = "padding:10px;border:1px solid #e5e7eb;border-radius:10px;background:#fff;margin-bottom:4px;";
+    wrap.innerHTML = `
+      <label style="display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:6px;">Photo de profil</label>
+      <input id="amAvatarFileInput" type="file" accept="image/*" style="width:100%;font-size:12px;" />
+    `;
+    editBtn.parentElement.insertBefore(wrap, editBtn);
+
+    const fileInput = document.getElementById("amAvatarFileInput");
+    if (fileInput) {
+      fileInput.addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (f) {
+          await updateMyAvatar(f);
+        }
+      });
+    }
+  }
+
+  function initPart4Extensions() {
+    startStatusesListener();
+    startGroupsListener();
+    startReceiptsAndPreviewsListener();
+    renderStatusesBarInHome();
+    renderGroupsSectionInHome();
+    enhancePeerRowsWithLastMessage();
+    enhanceCurrentChatTicks();
+    injectProfileAvatarUploaderInTools();
+  }
+
+  const obs4 = new MutationObserver(() => {
+    renderStatusesBarInHome();
+    renderGroupsSectionInHome();
+    enhancePeerRowsWithLastMessage();
+    enhanceCurrentChatTicks();
+    injectProfileAvatarUploaderInTools();
+  });
+  obs4.observe(document.body, { childList: true, subtree: true });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(initPart4Extensions, 200));
+  } else {
+    setTimeout(initPart4Extensions, 200);
+  }
+})();
