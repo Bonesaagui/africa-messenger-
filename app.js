@@ -2199,5 +2199,28 @@
         .catch(function () {});
     }
   }, 45000);
+  (function unifyPhoneAndThreadId() {
+    window.amNormalizePhoneKey = function (raw) {
+      let digits = String(raw || "").replace(/\D+/g, "");
+      if (!digits) return "";
+      if (digits.startsWith("229") && digits.length === 11) {
+        digits = "22901" + digits.slice(3);
+      }
+      return digits;
+    };
+
+    if (typeof getDirectThreadId === "function") {
+      const origGetDirectThreadId = getDirectThreadId;
+      window.getDirectThreadId = function (a, b) {
+        const ka = window.amNormalizePhoneKey(a);
+        const kb = window.amNormalizePhoneKey(b);
+        if (ka && kb) {
+          return [ka, kb].sort().join("__");
+        }
+        return origGetDirectThreadId(a, b);
+      };
+    }
   })();
+  
+})();
 
