@@ -1,4 +1,4 @@
-(function initAfricaMessengerPro() {
+(function initAfricaMessengerSuite() {
   "use strict";
 
   const INVITE_APP_URL =
@@ -6,19 +6,17 @@
       ? window.location.origin + "/"
       : "https://africa-messenger21.vercel.app/";
 
-  const INVITE_MOTIVATION_TEXT =
-    "Rejoignez Africa Messenger ! Discutez facilement avec vos proches, vos amis et vos contacts sur une messagerie simple, rapide et pensée pour nous. Inscrivez-vous en quelques secondes avec votre nom et votre numéro pour échanger des messages, des vocaux et rester connecté : ";
+  const INVITE_MSG =
+    "Rejoignez Africa Messenger ! Discutez facilement avec vos proches, envoyez des messages, des vocaux et des fichiers : ";
 
   const KEYS = {
-    accepted: "amAcceptedV2",
-    lang: "amLangV2",
-    session: "amSessionV2",
-    contacts: "amContactsV2",
-    groups: "amGroupsV2",
-    chats: "amChatsV2",
-    statuses: "amStatusesV2",
-    biz: "amBizV2",
-    calls: "amCallsV2"
+    accepted: "amAcceptedV4",
+    lang: "amLangV4",
+    session: "amSessionV4",
+    contacts: "amContactsV4",
+    groups: "amGroupsV4",
+    calls: "amCallsV4",
+    hidden: "amHiddenMsgsV4"
   };
 
   const COUNTRIES = [
@@ -54,8 +52,13 @@
 
   const state = {
     activeTab: "chats",
+    chatFilter: "all",
+    searchQuery: "",
     activePeerId: "",
+    activePeerName: "",
+    activePeerCountry: "",
     activeGroupId: "",
+    activeGroupName: "",
     replyTo: null,
     editingBubble: null,
     editingMsgId: "",
@@ -69,16 +72,9 @@
     audioCtx: null,
     activeCallStream: null,
     activityUnsub: null,
-    messagesUnsub: null,
-    usersUnsub: null,
-    callsUnsub: null,
-    filterType: "all",
-    searchText: "",
-    quickReplies: [
-      "Bonjour ! Merci pour votre message, je vous réponds tout de suite.",
-      "Rejoignez-moi sur Africa Messenger : " + INVITE_APP_URL,
-      "Merci de me confirmer votre disponibilité."
-    ]
+    threadUnsub: null,
+    alertsUnsub: null,
+    usersUnsub: null
   };
 
   const rtcState = {
@@ -111,53 +107,76 @@
     } catch (e) {}
   }
 
+  function hasDb() {
+    return typeof db !== "undefined" && db && typeof db.collection === "function";
+  }
+
+  function cleanPhone(raw, defaultCode) {
+    let p = String(raw || "").replace(/[^\d+]/g, "").trim();
+    if (!p) return "";
+    if (p.startsWith("00")) p = "+" + p.slice(2);
+    if (!p.startsWith("+")) {
+      const code = (defaultCode || "+229").replace(/[^\d+]/g, "");
+      p = (code.startsWith("+") ? code : "+" + code) + p.replace(/^0+/, "");
+    }
+    return p;
+  }
+
   function getSession() {
     return readStore(KEYS.session, null);
   }
 
   function getMyId() {
     const s = getSession();
-    return (s && s.phone) || window.currentUserId || localStorage.getItem("africaMessengerUserId") || "";
+    return (s && s.phone) || "";
   }
 
-  function getMyName() {
+  function getMyDisplayName() {
     const s = getSession();
-    return (s && (s.username || s.name)) || window.currentUserName || "Utilisateur";
+    return (s && (s.username || s.name)) || "Utilisateur";
+  }
+
+  function getDirectThreadId(userA, userB) {
+    const a = String(userA || "").trim();
+    const b = String(userB || "").trim();
+    if (!a || !b) return "";
+    return [a, b].sort().join("__");
+  }
+
+  function getActiveThreadId() {
+    if (state.activeGroupId) return "grp__" + state.activeGroupId;
+    const me = getMyId();
+    if (me && state.activePeerId) return getDirectThreadId(me, state.activePeerId);
+    return "";
   }
 
   function getPersonalInviteLink() {
     const base = INVITE_APP_URL.split("?")[0];
-    const myPhone = getMyId();
-    if (!myPhone) return base;
-    return base + "?ref=" + encodeURIComponent(myPhone);
+    const me = getMyId();
+    return me ? base + "?ref=" + encodeURIComponent(me) : base;
   }
 
-  function buildFullInviteMessage() {
-    return INVITE_MOTIVATION_TEXT + getPersonalInviteLink();
-  }
-
-  function copyInviteLink(btnEl) {
-    const textToCopy = buildFullInviteMessage();
+  function copyTextToClipboard(text, btnEl, doneLabel) {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(textToCopy).catch(function () {});
+      navigator.clipboard.writeText(text).catch(function () {});
     } else {
-      const tmp = document.createElement("textarea");
-      tmp.value = textToCopy;
-      tmp.style.position = "fixed";
-      tmp.style.opacity = "0";
-      document.body.appendChild(tmp);
-      tmp.select();
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
       try {
         document.execCommand("copy");
       } catch (e) {}
-      tmp.remove();
+      ta.remove();
     }
     if (btnEl) {
       const prev = btnEl.textContent;
-      btnEl.textContent = "Copié ✓";
+      btnEl.textContent = doneLabel || "Copié ✓";
       setTimeout(function () {
-        btnEl.textContent = prev || "Copier le lien";
-      }, 1400);
+        btnEl.textContent = prev;
+      }, 1300);
     }
   }
 
@@ -183,21 +202,6 @@
       dt.getFullYear() === now.getFullYear();
     const hm = formatTime(dt);
     return sameDay ? "Vu aujourd'hui à " + hm : "Vu le " + dt.toLocaleDateString("fr-FR") + " à " + hm;
-  }
-
-  function cleanPhone(raw, defaultCode) {
-    let p = String(raw || "").replace(/[^\d+]/g, "").trim();
-    if (!p) return "";
-    if (p.startsWith("00")) p = "+" + p.slice(2);
-    if (!p.startsWith("+")) {
-      const code = (defaultCode || "+229").replace(/[^\d+]/g, "");
-      p = (code.startsWith("+") ? code : "+" + code) + p.replace(/^0+/, "");
-    }
-    return p;
-  }
-
-  function hasDb() {
-    return typeof db !== "undefined" && db && typeof db.collection === "function";
   }
 
   function getEls() {
@@ -236,135 +240,6 @@
     voiceBtn.style.display = hasText ? "none" : "inline-flex";
   }
 
-  function upsertContactRecord(name, phone, country, sourceLabel) {
-    const cleanP = cleanPhone(phone, (getSession() && getSession().countryCode) || "+229");
-    if (!cleanP) return null;
-    const cleanN = String(name || cleanP).trim();
-    const contacts = readStore(KEYS.contacts, []);
-    const existingIdx = contacts.findIndex(function (c) {
-      return c.phone === cleanP;
-    });
-
-    const record = {
-      id: cleanP,
-      name: cleanN,
-      phone: cleanP,
-      country: country || (existingIdx !== -1 ? contacts[existingIdx].country : "") || "",
-      source: sourceLabel || (existingIdx !== -1 ? contacts[existingIdx].source : "Africa Messenger")
-    };
-
-    if (existingIdx !== -1) {
-      contacts[existingIdx] = Object.assign({}, contacts[existingIdx], record);
-    } else {
-      contacts.unshift(record);
-    }
-    writeStore(KEYS.contacts, contacts.slice(0, 300));
-    return record;
-  }
-
-  function syncUserDoc(sess) {
-    if (!hasDb() || !sess || !sess.phone) return;
-    db.collection("users")
-      .doc(String(sess.phone))
-      .set(
-        {
-          name: sess.name || sess.phone,
-          username: sess.username || "",
-          country: sess.country || "Bénin",
-          countryCode: sess.countryCode || "+229",
-          phone: sess.phone,
-          pinSet: Boolean(sess.pin),
-          online: true,
-          lastSeen: Date.now(),
-          updatedAt: Date.now()
-        },
-        { merge: true }
-      )
-      .catch(function () {});
-  }
-
-  function saveSession(sess) {
-    writeStore(KEYS.session, sess);
-    if (sess && sess.phone) {
-      window.currentUserId = sess.phone;
-      window.currentUserName = sess.username || sess.name || sess.phone;
-      localStorage.setItem("africaMessengerUserId", sess.phone);
-      syncUserDoc(sess);
-    }
-  }
-
-  function listenRegisteredUsersAsContacts() {
-    if (!hasDb() || state.usersUnsub) return;
-    const myPhone = getMyId();
-    state.usersUnsub = db.collection("users").limit(100).onSnapshot(function (snap) {
-      let updated = false;
-      snap.forEach(function (doc) {
-        const u = doc.data() || {};
-        const p = cleanPhone(u.phone || doc.id, u.countryCode || "+229");
-        if (!p || p === myPhone) return;
-        const n = (u.name || u.username || "").trim();
-        if (n) {
-          upsertContactRecord(n, p, u.country || "", "Inscrit Africa Messenger");
-          updated = true;
-        }
-      });
-      if (updated && state.activeTab === "contacts") {
-        renderTabView("contacts");
-      }
-    }, function () {});
-  }
-
-  function syncActivity(activityKind) {
-    if (!hasDb()) return;
-    const myId = getMyId();
-    if (!myId) return;
-    db.collection("users")
-      .doc(String(myId))
-      .set(
-        {
-          activity: activityKind || "",
-          isTyping: activityKind === "typing",
-          isRecordingVoice: activityKind === "recording_audio",
-          online: true,
-          lastSeen: Date.now()
-        },
-        { merge: true }
-      )
-      .catch(function () {});
-  }
-
-  function watchPeerPresence(peerId) {
-    const { peerStatus } = getEls();
-    state.activePeerId = peerId || "";
-    if (!peerId || !hasDb()) {
-      if (peerStatus && !state.activeGroupId) peerStatus.textContent = "En ligne";
-      return;
-    }
-    if (state.activityUnsub) {
-      state.activityUnsub();
-      state.activityUnsub = null;
-    }
-    state.activityUnsub = db
-      .collection("users")
-      .doc(String(peerId))
-      .onSnapshot(function (doc) {
-        if (!doc || !doc.exists || !peerStatus || state.activeGroupId) return;
-        const d = doc.data() || {};
-        if (d.name || d.username) {
-          upsertContactRecord(d.name || d.username, peerId, d.country || "", "Inscrit Africa Messenger");
-        }
-        if (d.activity === "recording_audio" || d.isRecordingVoice) {
-          peerStatus.textContent = "Enregistre un message vocal...";
-        } else if (d.activity === "typing" || d.isTyping) {
-          peerStatus.textContent = "En train d'écrire...";
-        } else if (d.online) {
-          peerStatus.textContent = "En ligne";
-        } else {
-          peerStatus.textContent = formatLastSeen(d.lastSeen);
-        }
-      }, function () {});
-  }
-
   function openModal(titleText, buildFn) {
     const { modal, modalTitle, modalBody, modalActions } = getEls();
     if (!modal || !modalTitle || !modalBody || !modalActions) return;
@@ -390,210 +265,120 @@
     modalActions.appendChild(closeBtn);
   }
 
-  function updateHeaderIdentityBanner() {
-    const sess = getSession();
-    const { peerName, peerStatus } = getEls();
-    if (!sess) return;
-    if (!state.activePeerId && !state.activeGroupId) {
-      if (peerName) peerName.textContent = "Africa Messenger";
-      if (peerStatus) {
-        const label = sess.username ? sess.name + " (" + sess.username + ")" : sess.name || "";
-        peerStatus.textContent =
-          label + " • " + (sess.phone || "") + (sess.country ? " • " + sess.country : "");
-      }
+  function upsertContact(name, phone, country, sourceLabel) {
+    const cleanP = cleanPhone(phone, (getSession() && getSession().countryCode) || "+229");
+    if (!cleanP) return null;
+    const cleanN = String(name || cleanP).trim();
+    const list = readStore(KEYS.contacts, []);
+    const idx = list.findIndex(function (c) {
+      return c.phone === cleanP;
+    });
+    const entry = {
+      id: cleanP,
+      name: cleanN,
+      phone: cleanP,
+      country: country || (idx !== -1 ? list[idx].country : "") || "",
+      source: sourceLabel || (idx !== -1 ? list[idx].source : "Africa Messenger")
+    };
+    if (idx !== -1) {
+      list[idx] = Object.assign({}, list[idx], entry);
+    } else {
+      list.unshift(entry);
     }
+    writeStore(KEYS.contacts, list.slice(0, 300));
+    return entry;
   }
 
-  function mountOnboardingIfNeeded() {
-    const existing = document.getElementById("amOnboardingLayer");
-    if (existing) existing.remove();
+  function syncUserDoc(sess) {
+    if (!hasDb() || !sess || !sess.phone) return;
+    db.collection("users")
+      .doc(String(sess.phone))
+      .set(
+        {
+          name: sess.name || sess.phone,
+          username: sess.username || "",
+          country: sess.country || "Bénin",
+          countryCode: sess.countryCode || "+229",
+          phone: sess.phone,
+          pinSet: Boolean(sess.pin),
+          online: true,
+          lastSeen: Date.now(),
+          updatedAt: Date.now()
+        },
+        { merge: true }
+      )
+      .catch(function () {});
+  }
 
-    const accepted = localStorage.getItem(KEYS.accepted) === "1";
-    const sess = getSession();
+  function syncActivity(kind) {
+    if (!hasDb()) return;
+    const me = getMyId();
+    if (!me) return;
+    db.collection("users")
+      .doc(String(me))
+      .set(
+        {
+          activity: kind || "",
+          isTyping: kind === "typing",
+          isRecordingVoice: kind === "recording_audio",
+          online: true,
+          lastSeen: Date.now()
+        },
+        { merge: true }
+      )
+      .catch(function () {});
+  }
 
-    if (accepted && sess && sess.phone && sess.name && sess.country && sess.pin) {
-      window.currentUserId = sess.phone;
-      window.currentUserName = sess.username || sess.name;
-      syncUserDoc(sess);
-      updateHeaderIdentityBanner();
+  function listenRegisteredUsers() {
+    if (!hasDb() || state.usersUnsub) return;
+    const me = getMyId();
+    state.usersUnsub = db.collection("users").limit(100).onSnapshot(function (snap) {
+      let changed = false;
+      snap.forEach(function (doc) {
+        const u = doc.data() || {};
+        const p = cleanPhone(u.phone || doc.id, u.countryCode || "+229");
+        if (!p || p === me) return;
+        const label = (u.name || u.username || "").trim();
+        if (label) {
+          upsertContact(label, p, u.country || "", "Inscrit Africa Messenger");
+          changed = true;
+        }
+      });
+      if (changed && state.activeTab === "chats") {
+        renderHomeScreen();
+      }
+    }, function () {});
+  }
+
+  function watchPeerStatus(peerId) {
+    const { peerStatus } = getEls();
+    if (state.activityUnsub) {
+      state.activityUnsub();
+      state.activityUnsub = null;
+    }
+    if (!peerId || !hasDb()) {
+      if (peerStatus && !state.activeGroupId) peerStatus.textContent = "En ligne";
       return;
     }
-
-    const layer = document.createElement("div");
-    layer.id = "amOnboardingLayer";
-    layer.style.cssText =
-      "position:fixed;inset:0;z-index:10060;background:#0b141a;color:#ffffff;display:flex;align-items:center;justify-content:center;padding:18px;overflow-y:auto;";
-
-    const card = document.createElement("div");
-    card.style.cssText =
-      "width:100%;max-width:410px;background:#111b21;border:1px solid rgba(255,255,255,0.1);border-radius:20px;padding:22px;box-shadow:0 12px 30px rgba(0,0,0,0.45);";
-
-    function renderWelcome() {
-      const savedLang = localStorage.getItem(KEYS.lang) || "fr";
-      card.innerHTML = `
-        <div style="text-align:center;margin-bottom:18px;">
-          <div style="display:flex;justify-content:center;margin-bottom:12px;">
-            <svg viewBox="0 0 120 120" width="76" height="76" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="60" cy="60" r="58" fill="#128c7e" />
-              <path d="M44 22 L66 20 L78 30 L88 46 L82 64 L70 82 L58 100 L50 96 L52 76 L38 62 L32 44 Z" fill="#25d366" stroke="#ffffff" stroke-width="2.5" />
-              <text x="60" y="67" text-anchor="middle" fill="#075e54" font-family="Arial, sans-serif" font-size="28" font-weight="900">AM</text>
-            </svg>
-          </div>
-          <h2 style="margin:0 0 8px;font-size:22px;color:#ffffff;">Bienvenue sur Africa Messenger</h2>
-          <p style="margin:0 0 14px;font-size:13px;color:#aebac1;line-height:1.45;">
-            Consultez nos <span style="color:#25d366;font-weight:600;">Politiques de confidentialité</span>. Appuyez sur « Accepter et continuer » pour accepter nos <span style="color:#25d366;font-weight:600;">Conditions d'utilisation</span>.
-          </p>
-          <select id="amLangSelect" style="padding:8px 14px;border-radius:999px;background:#202c33;color:#ffffff;border:1px solid rgba(255,255,255,0.16);font-size:13px;font-weight:600;">
-            <option value="fr" ${savedLang === "fr" ? "selected" : ""}>🌐 Français</option>
-            <option value="en" ${savedLang === "en" ? "selected" : ""}>🌐 English</option>
-            <option value="de" ${savedLang === "de" ? "selected" : ""}>🌐 Deutsch</option>
-          </select>
-        </div>
-        <button type="button" id="amAcceptStartBtn" style="width:100%;padding:13px 16px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:15px;font-weight:700;cursor:pointer;">
-          Accepter et continuer
-        </button>
-      `;
-
-      const langSel = card.querySelector("#amLangSelect");
-      if (langSel) {
-        langSel.addEventListener("change", function () {
-          localStorage.setItem(KEYS.lang, langSel.value);
-        });
-      }
-
-      const startBtn = card.querySelector("#amAcceptStartBtn");
-      if (startBtn) {
-        startBtn.addEventListener("click", function () {
-          localStorage.setItem(KEYS.accepted, "1");
-          renderRegistration();
-        });
-      }
-    }
-
-    function renderRegistration() {
-      const prev = sess || {};
-      const countryOptions = COUNTRIES.map(function (c) {
-        const selected = (prev.country || "Bénin") === c.name ? "selected" : "";
-        return `<option value="${c.name}" data-code="${c.code}" ${selected}>${c.name} (${c.code})</option>`;
-      }).join("");
-
-      card.innerHTML = `
-        <h2 style="margin:0 0 4px;font-size:19px;color:#ffffff;">Inscription & Sécurité PIN</h2>
-        <p style="margin:0 0 14px;font-size:12px;color:#aebac1;">
-          Pays, identité/numéro et code PIN sont obligatoires. Le nom d'utilisateur est facultatif.
-        </p>
-
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Identité / Nom (obligatoire)</label>
-        <input id="amRegName" type="text" placeholder="Ex. SAAGUI Alphonse" value="${prev.name || ""}"
-          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
-
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Nom d'utilisateur (facultatif)</label>
-        <input id="amRegUsername" type="text" placeholder="Ex. @alphonse (optionnel)" value="${prev.username || ""}"
-          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
-
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Pays d'où vous venez & Indicatif (obligatoire)</label>
-        <select id="amRegCountry"
-          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;">
-          ${countryOptions}
-        </select>
-
-        <div style="display:flex;gap:8px;margin-bottom:10px;">
-          <div style="width:88px;flex-shrink:0;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Indicatif</label>
-            <input id="amRegCode" type="text" value="${prev.countryCode || "+229"}"
-              style="width:100%;padding:10px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
-          </div>
-          <div style="flex:1;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Numéro de téléphone (obligatoire)</label>
-            <input id="amRegPhone" type="tel" placeholder="Ex. 0191457371" value="${prev.localPhone || ""}"
-              style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
-          </div>
-        </div>
-
-        <label style="display:block;font-size:12px;font-weight:600;color:#e9edef;margin-bottom:4px;">Code PIN (obligatoire, 4 à 8 chiffres)</label>
-        <input id="amRegPin" type="password" inputmode="numeric" maxlength="8" placeholder="Ex. 1234" value="${prev.pin || ""}"
-          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
-
-        <div id="amRegErr" style="color:#ff6b6b;font-size:12px;min-height:16px;margin-bottom:8px;"></div>
-
-        <button type="button" id="amRegConfirmBtn" style="width:100%;padding:12px 16px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:15px;font-weight:700;cursor:pointer;">
-          Confirmer et ouvrir Africa Messenger
-        </button>
-      `;
-
-      const countrySel = card.querySelector("#amRegCountry");
-      const codeInp = card.querySelector("#amRegCode");
-      if (countrySel && codeInp) {
-        countrySel.addEventListener("change", function () {
-          const opt = countrySel.options[countrySel.selectedIndex];
-          if (opt && opt.dataset.code) codeInp.value = opt.dataset.code;
-        });
-      }
-
-      const confirmBtn = card.querySelector("#amRegConfirmBtn");
-      const errEl = card.querySelector("#amRegErr");
-      if (confirmBtn) {
-        confirmBtn.addEventListener("click", function () {
-          const nameVal = (card.querySelector("#amRegName").value || "").trim();
-          const usernameVal = (card.querySelector("#amRegUsername").value || "").trim();
-          const countryVal = (card.querySelector("#amRegCountry").value || "").trim();
-          const codeVal = (card.querySelector("#amRegCode").value || "").trim();
-          const localVal = (card.querySelector("#amRegPhone").value || "").replace(/\s+/g, "").trim();
-          const pinVal = (card.querySelector("#amRegPin").value || "").trim();
-
-          if (!countryVal || !codeVal) {
-            errEl.textContent = "Le pays et l'indicatif sont obligatoires.";
-            return;
-          }
-          if (nameVal.length < 2) {
-            errEl.textContent = "L'identité ou le nom est obligatoire.";
-            return;
-          }
-          if (localVal.length < 6) {
-            errEl.textContent = "Le numéro de téléphone est obligatoire.";
-            return;
-          }
-          if (!/^\d{4,8}$/.test(pinVal)) {
-            errEl.textContent = "Le code PIN est obligatoire (4 à 8 chiffres).";
-            return;
-          }
-
-          const fullPhone = cleanPhone(localVal, codeVal);
-          const sessionObj = {
-            name: nameVal,
-            username: usernameVal,
-            country: countryVal,
-            countryCode: codeVal.startsWith("+") ? codeVal : "+" + codeVal,
-            localPhone: localVal,
-            phone: fullPhone,
-            pin: pinVal,
-            createdAt: Date.now()
-          };
-          saveSession(sessionObj);
-          layer.remove();
-          updateHeaderIdentityBanner();
-          renderTabView(state.activeTab);
-        });
-      }
-    }
-
-    if (accepted) {
-      renderRegistration();
-    } else {
-      renderWelcome();
-    }
-
-    layer.appendChild(card);
-    document.body.appendChild(layer);
-  }
-
-  function logoutSession() {
-    if (!window.confirm("Voulez-vous vous déconnecter de votre session Africa Messenger ?")) return;
-    localStorage.removeItem(KEYS.session);
-    localStorage.removeItem("africaMessengerUserId");
-    window.currentUserId = "";
-    window.currentUserName = "";
-    mountOnboardingIfNeeded();
+    state.activityUnsub = db
+      .collection("users")
+      .doc(String(peerId))
+      .onSnapshot(function (doc) {
+        if (!doc || !doc.exists || !peerStatus || state.activeGroupId) return;
+        const d = doc.data() || {};
+        if (d.name || d.username) {
+          upsertContact(d.name || d.username, peerId, d.country || "", "Inscrit Africa Messenger");
+        }
+        if (d.activity === "recording_audio" || d.isRecordingVoice) {
+          peerStatus.textContent = "Enregistre un message vocal...";
+        } else if (d.activity === "typing" || d.isTyping) {
+          peerStatus.textContent = "En train d'écrire...";
+        } else if (d.online) {
+          peerStatus.textContent = "En ligne";
+        } else {
+          peerStatus.textContent = formatLastSeen(d.lastSeen);
+        }
+      }, function () {});
   }
 
   function linkifyElement(el, rawText) {
@@ -620,103 +405,111 @@
     if (last < txt.length) {
       el.appendChild(document.createTextNode(txt.slice(last)));
     }
-    el.dataset.linkified = "1";
   }
 
-  function buildMessageActions(isOutgoing, isVoice) {
-    const bar = document.createElement("div");
-    bar.className = "msg-actions";
+  function isHiddenMessage(msgId) {
+    if (!msgId) return false;
+    const hidden = readStore(KEYS.hidden, []);
+    return hidden.indexOf(String(msgId)) !== -1;
+  }
+
+  function hideMessageLocally(msgId, bubbleEl) {
+    if (msgId) {
+      const hidden = readStore(KEYS.hidden, []);
+      if (hidden.indexOf(String(msgId)) === -1) {
+        hidden.push(String(msgId));
+        writeStore(KEYS.hidden, hidden.slice(-300));
+      }
+    }
+    if (bubbleEl) bubbleEl.remove();
+  }
+
+  function buildLongPressMenu(isOutgoing, isVoice) {
+    const menu = document.createElement("div");
+    menu.className = "msg-actions";
+    menu.style.cssText =
+      "display:none;gap:6px;flex-wrap:wrap;margin-top:6px;padding:6px;border-radius:10px;background:#ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.16);z-index:12;";
 
     const replyBtn = document.createElement("button");
     replyBtn.type = "button";
-    replyBtn.className = "msg-action-btn reply-btn";
+    replyBtn.className = "msg-action-btn";
     replyBtn.dataset.action = "reply";
     replyBtn.textContent = "Répondre";
-    bar.appendChild(replyBtn);
+    menu.appendChild(replyBtn);
 
     if (isOutgoing && !isVoice) {
       const editBtn = document.createElement("button");
       editBtn.type = "button";
-      editBtn.className = "msg-action-btn edit-btn";
+      editBtn.className = "msg-action-btn";
       editBtn.dataset.action = "edit";
       editBtn.textContent = "Modifier";
-      bar.appendChild(editBtn);
+      menu.appendChild(editBtn);
     }
+
+    const maskBtn = document.createElement("button");
+    maskBtn.type = "button";
+    maskBtn.className = "msg-action-btn";
+    maskBtn.dataset.action = "hide";
+    maskBtn.textContent = "Masquer";
+    menu.appendChild(maskBtn);
 
     if (isOutgoing) {
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "msg-action-btn delete-btn";
-      delBtn.dataset.action = "delete";
-      delBtn.textContent = "Supprimer";
-      bar.appendChild(delBtn);
+      const delAllBtn = document.createElement("button");
+      delAllBtn.type = "button";
+      delAllBtn.className = "msg-action-btn delete-btn";
+      delAllBtn.dataset.action = "delete-all";
+      delAllBtn.textContent = "Supprimer pour tous";
+      menu.appendChild(delAllBtn);
     }
 
-    const reactBtn = document.createElement("button");
-    reactBtn.type = "button";
-    reactBtn.className = "msg-action-btn";
-    reactBtn.textContent = "👍";
-    reactBtn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      const existing = bar.querySelector(".am-react-badge");
-      if (existing) {
-        existing.remove();
-      } else {
-        const badge = document.createElement("span");
-        badge.className = "am-react-badge";
-        badge.textContent = "👍";
-        badge.style.cssText = "padding:1px 6px;border-radius:10px;background:rgba(18,140,126,0.14);font-size:12px;";
-        bar.appendChild(badge);
-      }
-    });
-    bar.appendChild(reactBtn);
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "msg-action-btn";
-    copyBtn.textContent = "Copier";
-    copyBtn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      const bubble = bar.closest(".msg-bubble, .message-item, .chat-message");
-      const tEl = bubble && bubble.querySelector(".msg-text, .message-text");
-      const val = tEl ? tEl.textContent.trim() : "";
-      if (val && navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(val).catch(function () {});
-      }
-      copyBtn.textContent = "Copié ✓";
-      setTimeout(function () {
-        copyBtn.textContent = "Copier";
-      }, 1200);
-    });
-    bar.appendChild(copyBtn);
-
-    return bar;
+    return menu;
   }
 
   function createMessageBubble(data) {
     const opts = data || {};
-    const isOutgoing = opts.outgoing !== false;
+    const me = getMyId();
+    const isOutgoing = Boolean(me && opts.senderId === me) || opts.outgoing === true;
     const isVoice = Boolean(opts.audioUrl);
 
     const bubble = document.createElement("article");
     bubble.className = "msg-bubble " + (isOutgoing ? "outgoing" : "incoming");
     if (opts.id) bubble.dataset.msgId = String(opts.id);
     if (opts.senderName) bubble.dataset.senderName = opts.senderName;
-    if (opts.audioUrl) bubble.dataset.audioUrl = opts.audioUrl;
 
     if (opts.replyTo && opts.replyTo.text) {
-      const q = document.createElement("div");
-      q.style.cssText =
-        "border-left:3px solid #128c7e;padding:4px 8px;margin-bottom:6px;background:rgba(0,0,0,0.05);border-radius:6px;font-size:12px;";
-      q.textContent = "↩ " + (opts.replyTo.author || "Message") + " : " + opts.replyTo.text;
-      bubble.appendChild(q);
+      const quote = document.createElement("div");
+      quote.style.cssText =
+        "border-left:3px solid #25d366;padding:4px 8px;margin-bottom:6px;background:rgba(0,0,0,0.06);border-radius:6px;font-size:12px;";
+      quote.textContent = "↩ " + (opts.replyTo.author || "Message") + " : " + opts.replyTo.text;
+      bubble.appendChild(quote);
+    }
+
+    if (opts.mediaType === "image" && opts.mediaData) {
+      const img = document.createElement("img");
+      img.src = opts.mediaData;
+      img.alt = opts.mediaName || "Image";
+      img.style.cssText = "display:block;width:100%;max-width:260px;border-radius:8px;margin-bottom:4px;";
+      bubble.appendChild(img);
+    } else if (opts.mediaType === "video" && opts.mediaData) {
+      const vid = document.createElement("video");
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.preload = "metadata";
+      vid.src = opts.mediaData;
+      vid.style.cssText = "display:block;width:100%;max-width:260px;border-radius:8px;margin-bottom:4px;";
+      bubble.appendChild(vid);
+    } else if (opts.mediaType === "file" && opts.mediaName) {
+      const fBox = document.createElement("div");
+      fBox.className = "msg-text";
+      fBox.textContent = "📎 " + opts.mediaName;
+      bubble.appendChild(fBox);
     }
 
     if (isVoice) {
-      const label = document.createElement("div");
-      label.className = "msg-text";
-      label.textContent = "🎤 Message vocal (" + formatDuration(opts.durationSec) + ")";
-      bubble.appendChild(label);
+      const vLbl = document.createElement("div");
+      vLbl.className = "msg-text";
+      vLbl.textContent = "🎤 Message vocal (" + formatDuration(opts.durationSec) + ")";
+      bubble.appendChild(vLbl);
 
       const audio = document.createElement("audio");
       audio.className = "voice-player";
@@ -725,85 +518,22 @@
       audio.setAttribute("playsinline", "");
       audio.src = opts.audioUrl;
       bubble.appendChild(audio);
-    } else {
+    } else if (opts.text) {
       const txt = document.createElement("span");
       txt.className = "msg-text";
-      linkifyElement(txt, opts.text || "");
+      linkifyElement(txt, opts.text);
       bubble.appendChild(txt);
     }
 
     const meta = document.createElement("span");
     meta.className = "msg-meta";
-    meta.textContent = (opts.time || formatTime()) + (isOutgoing ? " ✓✓" : "");
+    meta.textContent =
+      (opts.edited ? "Modifié • " : "") +
+      (opts.time || formatTime(opts.createdAt)) +
+      (isOutgoing ? " ✓✓" : "");
     bubble.appendChild(meta);
-    bubble.appendChild(buildMessageActions(isOutgoing, isVoice));
+    bubble.appendChild(buildLongPressMenu(isOutgoing, isVoice));
     return bubble;
-  }
-
-  function normalizeBubbles(root) {
-    const scope = root || document;
-    scope.querySelectorAll(".msg-bubble, .message-item, .chat-message").forEach(function (bubble) {
-      const textEl = bubble.querySelector(".msg-text, .message-text");
-      const raw = textEl ? textEl.textContent : "";
-      if (textEl && !textEl.dataset.linkified && URL_REGEX.test(raw)) {
-        linkifyElement(textEl, raw);
-      }
-      const audioUrl =
-        bubble.dataset.audioUrl ||
-        bubble.dataset.audio ||
-        bubble.dataset.voiceUrl ||
-        bubble.getAttribute("data-audio") ||
-        "";
-      let audioEl = bubble.querySelector("audio");
-      if (!audioEl && audioUrl) {
-        audioEl = document.createElement("audio");
-        audioEl.className = "voice-player";
-        audioEl.controls = true;
-        audioEl.preload = "metadata";
-        audioEl.setAttribute("playsinline", "");
-        audioEl.src = audioUrl;
-        const actions = bubble.querySelector(".msg-actions, .message-actions");
-        if (actions) bubble.insertBefore(audioEl, actions);
-        else bubble.appendChild(audioEl);
-      } else if (audioEl) {
-        audioEl.controls = true;
-        audioEl.preload = "metadata";
-        audioEl.setAttribute("playsinline", "");
-      }
-      if (!bubble.querySelector(".msg-actions, .message-actions")) {
-        const out =
-          bubble.classList.contains("outgoing") ||
-          bubble.classList.contains("sent") ||
-          bubble.classList.contains("me");
-        bubble.appendChild(buildMessageActions(out, Boolean(audioEl || audioUrl)));
-      }
-    });
-  }
-
-  function recordChatInStore(id, name, phone, preview, isGroup) {
-    const cleanId = String(id || name).trim();
-    if (!cleanId) return;
-    const chats = readStore(KEYS.chats, []).filter(function (c) {
-      return c.id !== cleanId;
-    });
-    chats.unshift({
-      id: cleanId,
-      name: name || cleanId,
-      phone: phone || cleanId,
-      lastMessage: preview || "Nouvelle discussion",
-      time: formatTime(),
-      isGroup: Boolean(isGroup),
-      updatedAt: Date.now()
-    });
-    writeStore(KEYS.chats, chats.slice(0, 80));
-    renderLiveChatsStrip();
-  }
-
-  function persistMessageDoc(payload) {
-    if (!hasDb()) return Promise.resolve(null);
-    return db.collection("messages").add(payload).catch(function () {
-      return null;
-    });
   }
 
   function clearReplyOrEdit() {
@@ -816,324 +546,178 @@
       messageInput.value = "";
       syncComposerButtons();
     }
+ }
+   function subscribeCurrentThreadMessages() {
+    const { messagesList } = getEls();
+    if (state.threadUnsub) {
+      state.threadUnsub();
+      state.threadUnsub = null;
+    }
+    if (messagesList) messagesList.innerHTML = "";
+
+    const threadId = getActiveThreadId();
+    if (!threadId || !hasDb()) return;
+
+    state.threadUnsub = db
+      .collection("messages")
+      .where("threadId", "==", threadId)
+      .onSnapshot(function (snap) {
+        if (!messagesList) return;
+        const items = [];
+        snap.forEach(function (doc) {
+          const d = doc.data() || {};
+          if (d.deleted || isHiddenMessage(doc.id)) return;
+          items.push(Object.assign({ id: doc.id }, d));
+        });
+        items.sort(function (a, b) {
+          return Number(a.createdAt || 0) - Number(b.createdAt || 0);
+        });
+
+        messagesList.innerHTML = "";
+        if (!items.length) {
+          messagesList.innerHTML = `<div style="text-align:center;color:#667781;font-size:12px;margin-top:24px;">Démarrez la discussion en envoyant un message ou un vocal.</div>`;
+          return;
+        }
+        items.forEach(function (it) {
+          messagesList.appendChild(createMessageBubble(it));
+        });
+        scrollToBottom();
+      }, function () {});
+  }
+
+  function openDirectChat(peerName, peerPhone, country) {
+    const me = getMyId();
+    const cleanP = cleanPhone(peerPhone, (getSession() && getSession().countryCode) || "+229");
+    if (!cleanP) return;
+    if (me && cleanP === me) {
+      alert("Vous ne pouvez pas ouvrir une discussion avec votre propre numéro.");
+      return;
+    }
+
+    const cleanN = String(peerName || cleanP).trim();
+    upsertContact(cleanN, cleanP, country || "", "Africa Messenger");
+
+    state.activeGroupId = "";
+    state.activeGroupName = "";
+    state.activePeerId = cleanP;
+    state.activePeerName = cleanN;
+    state.activePeerCountry = country || "";
+    clearReplyOrEdit();
+
+    const { peerName: nameEl, peerStatus: statusEl } = getEls();
+    if (nameEl) nameEl.textContent = cleanN;
+    if (statusEl) statusEl.textContent = cleanP;
+
+    watchPeerStatus(cleanP);
+    switchTab("chats");
+    subscribeCurrentThreadMessages();
   }
 
   function handleSendText() {
-    const { messagesList, messageInput, peerName } = getEls();
+    const { messageInput } = getEls();
     if (!messageInput) return;
     const text = messageInput.value.trim();
     if (!text) return;
 
     if (state.editingBubble) {
-      const txtEl = state.editingBubble.querySelector(".msg-text, .message-text");
+      const txtEl = state.editingBubble.querySelector(".msg-text");
       if (txtEl) linkifyElement(txtEl, text);
-      const metaEl = state.editingBubble.querySelector(".msg-meta, .msg-time");
-      if (metaEl && metaEl.textContent.indexOf("Modifié") === -1) {
-        metaEl.textContent = "Modifié " + metaEl.textContent;
-      }
       if (state.editingMsgId && hasDb()) {
         db.collection("messages")
           .doc(String(state.editingMsgId))
           .set({ text: text, edited: true, updatedAt: Date.now() }, { merge: true })
           .catch(function () {});
       }
-      state.editingBubble.classList.remove("am-menu-open");
+      const openMenu = state.editingBubble.querySelector(".msg-actions");
+      if (openMenu) openMenu.style.display = "none";
       clearReplyOrEdit();
       return;
     }
 
-    const targetId = state.activeGroupId || state.activePeerId || "general";
-    const targetName = (peerName && peerName.textContent.trim()) || "Africa Messenger";
+    const me = getMyId();
+    const threadId = getActiveThreadId();
+    if (!me || !threadId) {
+      alert("Choisissez un contact ou un groupe avant d'envoyer un message.");
+      return;
+    }
 
-    const msgObj = {
-      chatId: targetId,
+    const payload = {
+      threadId: threadId,
+      senderId: me,
+      senderName: getMyDisplayName(),
+      recipientId: state.activePeerId || "",
+      groupId: state.activeGroupId || "",
       text: text,
-      senderId: getMyId(),
-      senderName: getMyName(),
-      outgoing: true,
       time: formatTime(),
       replyTo: state.replyTo,
       createdAt: Date.now()
     };
 
-    if (messagesList) {
-      const bubble = createMessageBubble(msgObj);
-      messagesList.appendChild(bubble);
-      scrollToBottom();
-      persistMessageDoc(msgObj).then(function (docRef) {
-        if (docRef && docRef.id) bubble.dataset.msgId = docRef.id;
-      });
-    }
-
-    if (state.activePeerId || state.activeGroupId) {
-      recordChatInStore(
-        targetId,
-        targetName,
-        state.activePeerId || "",
-        text,
-        Boolean(state.activeGroupId)
-      );
+    if (hasDb()) {
+      db.collection("messages").add(payload).catch(function () {});
     }
 
     syncActivity("");
     clearReplyOrEdit();
   }
 
-  function requestNotificationPermissionOnce() {
-    if (!("Notification" in window)) return;
-    if (Notification.permission === "default") {
-      Notification.requestPermission().catch(function () {});
+  function pickAttachmentFile() {
+    const me = getMyId();
+    const threadId = getActiveThreadId();
+    if (!me || !threadId) {
+      alert("Ouvrez une discussion pour envoyer un fichier.");
+      return;
     }
-  }
 
-  function playMessagePing() {
-    try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.1);
-      gain.gain.setValueAtTime(0.06, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.26);
-      setTimeout(function () {
-        ctx.close().catch(function () {});
-      }, 320);
-    } catch (e) {}
-  }
-
-  function showIncomingMessageAlert(msg) {
-    const sender = msg.senderName || msg.senderId || "Nouveau message";
-    const preview = msg.audioUrl
-      ? "🎤 Message vocal"
-      : String(msg.text || "Nouveau message reçu");
-
-    playMessagePing();
-
-    if ("Notification" in window && Notification.permission === "granted") {
-      try {
-        const n = new Notification("Africa Messenger — " + sender, {
-          body: preview,
-          tag: "am-msg-" + (msg.id || Date.now())
-        });
-        n.onclick = function () {
-          window.focus();
-          if (msg.senderId) {
-            openContactAndChat(sender, msg.senderId, "");
-          }
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = "image/*,video/*,.pdf,.doc,.docx,.zip,.txt";
+    inp.style.display = "none";
+    inp.addEventListener("change", function () {
+      const file = inp.files && inp.files[0];
+      if (!file) return;
+      if (file.size > 900 * 1024) {
+        alert("Choisissez un fichier de moins de 900 Ko.");
+        return;
+      }
+      const isImg = file.type.startsWith("image/");
+      const isVid = file.type.startsWith("video/");
+      const reader = new FileReader();
+      reader.onload = function () {
+        const payload = {
+          threadId: threadId,
+          senderId: me,
+          senderName: getMyDisplayName(),
+          recipientId: state.activePeerId || "",
+          groupId: state.activeGroupId || "",
+          text: isImg || isVid ? "" : "Fichier : " + file.name,
+          mediaType: isImg ? "image" : isVid ? "video" : "file",
+          mediaName: file.name,
+          mediaData: isImg || isVid ? String(reader.result || "") : "",
+          time: formatTime(),
+          createdAt: Date.now()
         };
-      } catch (e) {}
-    }
-
-    let toast = document.getElementById("amIncomingToast");
-    if (!toast) {
-      toast = document.createElement("div");
-      toast.id = "amIncomingToast";
-      toast.style.cssText =
-        "position:fixed;top:64px;left:12px;right:12px;z-index:10045;background:#111b21;color:#fff;padding:10px 14px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;cursor:pointer;";
-      document.body.appendChild(toast);
-    }
-
-    toast.innerHTML = `
-      <div style="min-width:0;flex:1;">
-        <div style="font-weight:700;color:#25d366;">${sender}</div>
-        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e9edef;">${preview}</div>
-      </div>
-      <span style="font-size:11px;font-weight:700;background:#128c7e;padding:4px 8px;border-radius:10px;">Ouvrir</span>
-    `;
-
-    toast.onclick = function () {
-      toast.remove();
-      if (msg.senderId) {
-        openContactAndChat(sender, msg.senderId, "");
-      }
-    };
-
-    clearTimeout(toast._hideTimer);
-    toast._hideTimer = setTimeout(function () {
-      if (toast && toast.parentNode) toast.remove();
-    }, 4500);
-  }
-
-  function recordCallEntry(entry) {
-    const list = readStore(KEYS.calls, []);
-    const item = {
-      id: entry.id || "call_" + Date.now(),
-      peerId: entry.peerId || "",
-      peerName: entry.peerName || "Contact",
-      callType: entry.callType === "video" ? "video" : "audio",
-      status: entry.status || "missed",
-      direction: entry.direction || "incoming",
-      seen: Boolean(entry.seen),
-      createdAt: entry.createdAt || Date.now()
-    };
-    list.unshift(item);
-    writeStore(KEYS.calls, list.slice(0, 100));
-
-    if (hasDb()) {
-      db.collection("calls").doc(item.id).set(item, { merge: true }).catch(function () {});
-    }
-    updateMissedCallsBadge();
-  }
-
-  function getMissedCalls(filterKind) {
-    return readStore(KEYS.calls, []).filter(function (c) {
-      if (c.status !== "missed") return false;
-      if (filterKind === "video") return c.callType === "video";
-      if (filterKind === "audio") return c.callType === "audio";
-      return true;
+        if (hasDb()) db.collection("messages").add(payload).catch(function () {});
+      };
+      reader.readAsDataURL(file);
     });
-  }
-
-  function updateMissedCallsBadge() {
-    const unseenCount = getMissedCalls("all").filter(function (c) {
-      return !c.seen;
-    }).length;
-
-    let badge = document.getElementById("amMissedBadge");
-    if (unseenCount > 0) {
-      if (!badge) {
-        badge = document.createElement("button");
-        badge.id = "amMissedBadge";
-        badge.type = "button";
-        badge.style.cssText =
-          "position:fixed;bottom:76px;left:14px;z-index:10025;background:#d93025;color:#fff;border:none;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:700;box-shadow:0 4px 12px rgba(0,0,0,0.25);cursor:pointer;";
-        badge.addEventListener("click", function () {
-          openMissedCallsModal("all");
-        });
-        document.body.appendChild(badge);
-      }
-      badge.textContent = "📵 " + unseenCount + " appel(s) manqué(s)";
-    } else if (badge) {
-      badge.remove();
-    }
-  }
-
-  function sendQuickSignToPeer(callItem) {
-    const targetId = callItem.peerId || callItem.peerName;
-    const targetName = callItem.peerName || targetId;
-    if (!targetId) return;
-
-    openContactAndChat(targetName, callItem.peerId || "", "");
-    const { messageInput } = getEls();
-    if (messageInput) {
-      messageInput.value = "👋 Coucou " + targetName + ", je viens de voir ton appel manqué !";
-      syncComposerButtons();
-      handleSendText();
-    }
-  }
-
-  function openMissedCallsModal(initialFilter) {
-    const allCalls = readStore(KEYS.calls, []).map(function (c) {
-      return Object.assign({}, c, { seen: true });
-    });
-    writeStore(KEYS.calls, allCalls);
-    updateMissedCallsBadge();
-
-    openModal("Appels manqués", function (body) {
-      let currentFilter = initialFilter || "all";
-
-      function renderList() {
-        const items = getMissedCalls(currentFilter);
-        body.innerHTML = `
-          <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
-            <button type="button" data-cf="all" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "all" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "all" ? "#fff" : "#111b21"};">Tous</button>
-            <button type="button" data-cf="audio" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "audio" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "audio" ? "#fff" : "#111b21"};">Appel audio manqué</button>
-            <button type="button" data-cf="video" style="padding:5px 10px;border:none;border-radius:12px;font-size:12px;font-weight:700;cursor:pointer;background:${currentFilter === "video" ? "#128c7e" : "#f0f2f5"};color:${currentFilter === "video" ? "#fff" : "#111b21"};">Appel vidéo manqué</button>
-          </div>
-          <div id="amMissedListBox"></div>
-        `;
-
-        body.querySelectorAll("[data-cf]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            currentFilter = btn.dataset.cf;
-            renderList();
-          });
-        });
-
-        const listBox = body.querySelector("#amMissedListBox");
-        if (!items.length) {
-          listBox.innerHTML = `<div style="font-size:13px;color:#667781;padding:10px 0;">Aucun appel manqué dans cette catégorie.</div>`;
-          return;
-        }
-
-        listBox.innerHTML = items
-          .map(function (c, idx) {
-            const labelType =
-              c.callType === "video" ? "📹 Appel vidéo manqué" : "📞 Appel audio manqué";
-            return `
-            <div style="padding:10px 4px;border-bottom:1px solid #f0f2f5;">
-              <div style="font-size:14px;font-weight:700;color:#111b21;">${c.peerName}</div>
-              <div style="font-size:12px;color:#d93025;font-weight:600;">${labelType} • ${formatTime(c.createdAt)}</div>
-              <div style="display:flex;gap:8px;margin-top:8px;">
-                <button type="button" data-recall="${idx}" style="padding:6px 11px;border:none;border-radius:10px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Rappeler</button>
-                <button type="button" data-sign="${idx}" style="padding:6px 11px;border:none;border-radius:10px;background:#e7f8ee;color:#075e54;font-size:12px;font-weight:700;cursor:pointer;">Faire signe 👋</button>
-              </div>
-            </div>
-          `;
-          })
-          .join("");
-
-        listBox.querySelectorAll("[data-recall]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            const target = items[Number(btn.dataset.recall)];
-            if (!target) return;
-            openContactAndChat(target.peerName, target.peerId || "", "");
-            startWebRtcCall(target.callType === "video");
-          });
-        });
-
-        listBox.querySelectorAll("[data-sign]").forEach(function (btn) {
-          btn.addEventListener("click", function () {
-            const target = items[Number(btn.dataset.sign)];
-            if (target) sendQuickSignToPeer(target);
-          });
-        });
-      }
-
-      renderList();
-    });
-  }
-
-  function listenRemoteMessages() {
-    if (!hasDb() || state.messagesUnsub) return;
-    const myId = getMyId();
-    const startupTime = Date.now();
-
-    state.messagesUnsub = db.collection("messages").onSnapshot(function (snap) {
-      snap.docChanges().forEach(function (chg) {
-        const id = chg.doc.id;
-        const d = chg.doc.data() || {};
-        const bubble = document.querySelector('[data-msg-id="' + id + '"], [data-id="' + id + '"]');
-
-        if (chg.type === "added") {
-          const created = Number(d.createdAt || 0);
-          if (created >= startupTime - 2000 && (!myId || d.senderId !== myId)) {
-            showIncomingMessageAlert(Object.assign({ id: id }, d));
-          }
-        } else if (chg.type === "removed") {
-          if (bubble) bubble.remove();
-        } else if (chg.type === "modified") {
-          if (d.deleted) {
-            if (bubble) bubble.remove();
-            return;
-          }
-          const tEl = bubble && bubble.querySelector(".msg-text, .message-text");
-          if (tEl && typeof d.text === "string") linkifyElement(tEl, d.text);
-        }
-      });
-    }, function () {});
+    document.body.appendChild(inp);
+    inp.click();
+    setTimeout(function () {
+      inp.remove();
+    }, 3000);
   }
 
   async function toggleVoice() {
-    const { voiceBtn, messagesList, peerName } = getEls();
+    const { voiceBtn } = getEls();
     if (!voiceBtn) return;
+
+    const me = getMyId();
+    const threadId = getActiveThreadId();
+    if (!me || !threadId) {
+      alert("Ouvrez une discussion pour envoyer un message vocal.");
+      return;
+    }
 
     if (state.isRecording && state.mediaRecorder) {
       state.isRecording = false;
@@ -1147,16 +731,16 @@
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      alert("L'enregistrement vocal n'est pas disponible sur ce navigateur.");
+      alert("L'enregistrement vocal n'est pas disponible sur cet appareil.");
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mime = MediaRecorder.isTypeSupported("audio/mp4")
-        ? "audio/mp4"
-        : MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
         : "";
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
 
@@ -1178,40 +762,26 @@
           t.stop();
         });
         const dur = (Date.now() - state.recordStartTime) / 1000;
-        const blob = new Blob(state.audioChunks, { type: recorder.mimeType || "audio/mp4" });
+        const blob = new Blob(state.audioChunks, { type: recorder.mimeType || "audio/webm" });
         const reader = new FileReader();
         reader.onloadend = function () {
-          const targetId = state.activeGroupId || state.activePeerId || "general";
-          const targetName = (peerName && peerName.textContent.trim()) || "Africa Messenger";
-          const voiceObj = {
-            chatId: targetId,
-            audioUrl: reader.result,
+          const b64 = String(reader.result || "");
+          if (b64.length > 900 * 1024) {
+            alert("Enregistrement vocal trop long. Faites un vocal plus court.");
+            return;
+          }
+          const payload = {
+            threadId: threadId,
+            senderId: me,
+            senderName: getMyDisplayName(),
+            recipientId: state.activePeerId || "",
+            groupId: state.activeGroupId || "",
+            audioUrl: b64,
             durationSec: dur,
-            senderId: getMyId(),
-            senderName: getMyName(),
-            outgoing: true,
             time: formatTime(),
-            replyTo: state.replyTo,
             createdAt: Date.now()
           };
-          if (messagesList) {
-            const bubble = createMessageBubble(voiceObj);
-            messagesList.appendChild(bubble);
-            scrollToBottom();
-            persistMessageDoc(voiceObj).then(function (docRef) {
-              if (docRef && docRef.id) bubble.dataset.msgId = docRef.id;
-            });
-          }
-          if (state.activePeerId || state.activeGroupId) {
-            recordChatInStore(
-              targetId,
-              targetName,
-              state.activePeerId || "",
-              "🎤 Message vocal (" + formatDuration(dur) + ")",
-              Boolean(state.activeGroupId)
-            );
-          }
-          clearReplyOrEdit();
+          if (hasDb()) db.collection("messages").add(payload).catch(function () {});
         };
         reader.readAsDataURL(blob);
       };
@@ -1222,58 +792,122 @@
       voiceBtn.classList.remove("recording");
       voiceBtn.textContent = "🎤";
       syncActivity("");
-      alert("Autorisez l'accès au micro dans votre navigateur.");
+      alert("Autorisez l'accès au micro.");
     }
   }
 
-  function pickMediaFile() {
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = "image/*,video/*";
-    inp.style.display = "none";
-    inp.addEventListener("change", function () {
-      const file = inp.files && inp.files[0];
-      if (!file) return;
-      if (file.type.startsWith("video/") && file.size > 12 * 1024 * 1024) {
-        alert("Choisissez une vidéo de moins de 12 Mo.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = function () {
-        const { messagesList } = getEls();
-        if (!messagesList || !reader.result) return;
-        const bubble = document.createElement("article");
-        bubble.className = "msg-bubble outgoing";
-        if (file.type.startsWith("video/")) {
-          const v = document.createElement("video");
-          v.controls = true;
-          v.playsInline = true;
-          v.preload = "metadata";
-          v.src = reader.result;
-          v.style.cssText = "display:block;width:100%;max-width:270px;border-radius:8px;margin-bottom:4px;";
-          bubble.appendChild(v);
-        } else {
-          const img = document.createElement("img");
-          img.src = reader.result;
-          img.alt = file.name || "Photo";
-          img.style.cssText = "display:block;width:100%;max-width:270px;border-radius:8px;margin-bottom:4px;";
-          bubble.appendChild(img);
-        }
-        const meta = document.createElement("span");
-        meta.className = "msg-meta";
-        meta.textContent = formatTime() + " ✓✓";
-        bubble.appendChild(meta);
-        bubble.appendChild(buildMessageActions(true, true));
-        messagesList.appendChild(bubble);
-        scrollToBottom();
-      };
-      reader.readAsDataURL(file);
+  function requestNotificationPermissionOnce() {
+    if (!("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      Notification.requestPermission().catch(function () {});
+    }
+  }
+
+  function playMessagePing() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.25);
+      setTimeout(function () {
+        ctx.close().catch(function () {});
+      }, 300);
+    } catch (e) {}
+  }
+
+  function notifyIncomingMessage(msg) {
+    const senderName = msg.senderName || msg.senderId || "Nouveau message";
+    const preview = msg.audioUrl
+      ? "🎤 Message vocal"
+      : msg.mediaName
+      ? "📎 " + msg.mediaName
+      : String(msg.text || "Nouveau message");
+
+    playMessagePing();
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        const n = new Notification("Africa Messenger — " + senderName, {
+          body: preview,
+          tag: "am-msg-" + (msg.id || Date.now())
+        });
+        n.onclick = function () {
+          window.focus();
+          if (msg.senderId) openDirectChat(senderName, msg.senderId, "");
+        };
+      } catch (e) {}
+    }
+
+    const old = document.getElementById("amMsgToast");
+    if (old) old.remove();
+
+    const toast = document.createElement("div");
+    toast.id = "amMsgToast";
+    toast.style.cssText =
+      "position:fixed;top:64px;left:12px;right:12px;z-index:10045;background:#111b21;color:#fff;padding:10px 14px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;cursor:pointer;";
+    toast.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:700;color:#25d366;">${senderName}</div>
+        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${preview}</div>
+      </div>
+      <span style="font-size:11px;font-weight:700;background:#128c7e;padding:4px 8px;border-radius:10px;">Ouvrir</span>
+    `;
+    toast.addEventListener("click", function () {
+      toast.remove();
+      if (msg.senderId) openDirectChat(senderName, msg.senderId, "");
     });
-    document.body.appendChild(inp);
-    inp.click();
+    document.body.appendChild(toast);
     setTimeout(function () {
-      inp.remove();
-    }, 3000);
+      if (toast && toast.parentNode) toast.remove();
+    }, 4000);
+  }
+
+  function listenIncomingAlerts() {
+    if (!hasDb() || state.alertsUnsub) return;
+    const startup = Date.now();
+    state.alertsUnsub = db.collection("messages").onSnapshot(function (snap) {
+      const me = getMyId();
+      const activeThread = getActiveThreadId();
+      snap.docChanges().forEach(function (chg) {
+        if (chg.type !== "added") return;
+        const d = chg.doc.data() || {};
+        if (Number(d.createdAt || 0) < startup - 2000) return;
+        if (me && d.senderId === me) return;
+        if (d.recipientId && d.recipientId !== me) return;
+        if (d.threadId && d.threadId === activeThread && state.activeTab === "chats") {
+          playMessagePing();
+          return;
+        }
+        notifyIncomingMessage(Object.assign({ id: chg.doc.id }, d));
+      });
+    }, function () {});
+  }
+
+  function recordCallEntry(entry) {
+    const list = readStore(KEYS.calls, []);
+    const item = {
+      id: entry.id || "call_" + Date.now(),
+      peerId: entry.peerId || "",
+      peerName: entry.peerName || "Contact",
+      callType: entry.callType === "video" ? "video" : "audio",
+      status: entry.status || "missed",
+      direction: entry.direction || "incoming",
+      seen: Boolean(entry.seen),
+      createdAt: entry.createdAt || Date.now()
+    };
+    list.unshift(item);
+    writeStore(KEYS.calls, list.slice(0, 100));
+    if (hasDb()) db.collection("calls").doc(item.id).set(item, { merge: true }).catch(function () {});
   }
 
   function stopRing() {
@@ -1315,7 +949,7 @@
     } catch (e) {}
   }
 
-  function endFullscreenCall() {
+  function endCallOverlay() {
     stopRing();
     if (state.activeCallStream) {
       state.activeCallStream.getTracks().forEach(function (t) {
@@ -1327,7 +961,7 @@
     if (ov) ov.remove();
   }
 
-  function cleanupWebRtcOnly() {
+  function cleanupWebRtc() {
     if (rtcState.callUnsub) {
       rtcState.callUnsub();
       rtcState.callUnsub = null;
@@ -1345,11 +979,8 @@
     rtcState.remoteStream = null;
   }
 
-  function hangupWebRtcCall(markMissedIfUnanswered) {
-    const shouldMarkMissed =
-      Boolean(markMissedIfUnanswered) && !rtcState.answered && rtcState.peerId;
-
-    if (shouldMarkMissed) {
+  function hangupCall(markMissedIfUnanswered) {
+    if (markMissedIfUnanswered && !rtcState.answered && rtcState.peerId) {
       recordCallEntry({
         id: rtcState.callDocId || "call_" + Date.now(),
         peerId: rtcState.peerId,
@@ -1361,27 +992,19 @@
         createdAt: Date.now()
       });
     }
-
     if (hasDb() && rtcState.callDocId) {
       db.collection("callSignals")
         .doc(String(rtcState.callDocId))
-        .set(
-          {
-            status: rtcState.answered ? "ended" : "missed",
-            endedAt: Date.now()
-          },
-          { merge: true }
-        )
+        .set({ status: rtcState.answered ? "ended" : "missed", endedAt: Date.now() }, { merge: true })
         .catch(function () {});
     }
-
-    cleanupWebRtcOnly();
-    endFullscreenCall();
+    cleanupWebRtc();
+    endCallOverlay();
     rtcState.callDocId = "";
     rtcState.answered = false;
   }
 
-  function applyCallVideoFramesLayout() {
+  function applyVideoFramesLayout() {
     const mainVid = document.getElementById("amMainCallVideo");
     const pipVid = document.getElementById("amPipCallVideo");
     const pipBox = document.getElementById("amPipCallBox");
@@ -1390,36 +1013,43 @@
 
     if (!rtcState.isExpanded) {
       pipBox.style.cssText =
-        "position:fixed;top:76px;right:14px;width:124px;height:170px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
-      expandBtn.textContent = "Agrandir";
-      if (rtcState.remoteStream && pipVid) {
+        "position:fixed;top:76px;right:14px;width:126px;height:172px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
+      expandBtn.textContent = "Élargir";
+      if (rtcState.remoteStream) {
+        mainVid.srcObject = rtcState.remoteStream;
+        mainVid.muted = false;
+        if (pipVid) {
+          pipVid.srcObject = state.activeCallStream || null;
+          pipVid.muted = true;
+        }
+      } else {
         mainVid.srcObject = state.activeCallStream || null;
         mainVid.muted = true;
-        pipVid.srcObject = rtcState.remoteStream;
-        pipVid.muted = false;
       }
     } else {
       pipBox.style.cssText =
         "position:fixed;top:64px;left:12px;right:12px;bottom:86px;width:auto;height:auto;border-radius:16px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 10px 28px rgba(0,0,0,0.65);z-index:4;transition:all 0.22s ease;";
       expandBtn.textContent = "Réduire";
-      if (rtcState.remoteStream && pipVid) {
+      if (pipVid && state.activeCallStream) {
+        pipVid.srcObject = state.activeCallStream;
+        pipVid.muted = true;
+      }
+      if (rtcState.remoteStream) {
         mainVid.srcObject = rtcState.remoteStream;
         mainVid.muted = false;
-        pipVid.srcObject = state.activeCallStream || null;
-        pipVid.muted = true;
       }
     }
   }
 
   function mountCallStage(targetTitle, withVideo, localStream) {
-    endFullscreenCall();
+    endCallOverlay();
     state.activeCallStream = localStream;
     rtcState.isExpanded = false;
 
     const ov = document.createElement("div");
     ov.id = "amFullscreenCallOverlay";
     ov.style.cssText =
-      "position:fixed;inset:0;z-index:10065;background:#0b141a;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:16px;overflow:hidden;";
+      "position:fixed;inset:0;width:100vw;height:100dvh;z-index:10065;background:#0b141a;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:16px;overflow:hidden;";
 
     if (withVideo) {
       const mainVideo = document.createElement("video");
@@ -1428,19 +1058,19 @@
       mainVideo.playsInline = true;
       mainVideo.muted = true;
       mainVideo.srcObject = localStream;
-      mainVideo.style.cssText =
-        "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;";
+      mainVideo.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;";
 
       const pipBox = document.createElement("div");
       pipBox.id = "amPipCallBox";
       pipBox.style.cssText =
-        "position:fixed;top:76px;right:14px;width:124px;height:170px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
+        "position:fixed;top:76px;right:14px;width:126px;height:172px;border-radius:14px;overflow:hidden;border:2px solid #25d366;background:#111b21;box-shadow:0 8px 22px rgba(0,0,0,0.45);z-index:4;transition:all 0.22s ease;";
 
       const pipVideo = document.createElement("video");
       pipVideo.id = "amPipCallVideo";
       pipVideo.autoplay = true;
       pipVideo.playsInline = true;
-      pipVideo.muted = false;
+      pipVideo.muted = true;
+      pipVideo.srcObject = localStream;
       pipVideo.style.cssText = "width:100%;height:100%;object-fit:cover;";
 
       const pipLabel = document.createElement("div");
@@ -1451,19 +1081,19 @@
       const expandBtn = document.createElement("button");
       expandBtn.id = "amExpandPipBtn";
       expandBtn.type = "button";
-      expandBtn.textContent = "Agrandir";
+      expandBtn.textContent = "Élargir";
       expandBtn.style.cssText =
         "position:absolute;bottom:4px;right:4px;padding:3px 7px;border:none;border-radius:8px;background:rgba(11,20,26,0.84);color:#25d366;font-size:10px;font-weight:700;cursor:pointer;z-index:5;";
 
-      function toggleExpand(ev) {
+      function flipExpand(ev) {
         if (ev) ev.stopPropagation();
         rtcState.isExpanded = !rtcState.isExpanded;
-        applyCallVideoFramesLayout();
+        applyVideoFramesLayout();
       }
 
-      expandBtn.addEventListener("click", toggleExpand);
+      expandBtn.addEventListener("click", flipExpand);
       pipBox.addEventListener("click", function () {
-        toggleExpand();
+        flipExpand();
       });
 
       pipBox.appendChild(pipVideo);
@@ -1480,8 +1110,6 @@
     }
 
     const top = document.createElement("div");
-    top.className = "am-call-top";
-    top.id = "amCallStatusBanner";
     top.style.cssText =
       "position:relative;z-index:3;text-align:center;padding-top:12px;text-shadow:0 1px 6px rgba(0,0,0,0.8);";
     top.innerHTML = `
@@ -1490,7 +1118,6 @@
     `;
 
     const bottom = document.createElement("div");
-    bottom.className = "am-call-bottom";
     bottom.style.cssText =
       "position:relative;z-index:5;display:flex;justify-content:center;gap:18px;padding-bottom:14px;";
 
@@ -1500,7 +1127,7 @@
     hang.style.cssText =
       "background:#d93025;color:#fff;border:none;padding:14px 26px;border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;";
     hang.addEventListener("click", function () {
-      hangupWebRtcCall(true);
+      hangupCall(true);
     });
 
     bottom.appendChild(hang);
@@ -1510,29 +1137,24 @@
     startRing();
   }
 
-  function attachRemoteStreamToStage(remoteStream, withVideo) {
+  function attachRemoteStream(remoteStream, withVideo) {
     rtcState.remoteStream = remoteStream;
     const sub = document.getElementById("amCallSubStatus");
     if (sub) sub.textContent = "En ligne • Appel " + (withVideo ? "vidéo" : "audio") + " connecté";
     stopRing();
 
     if (withVideo) {
-      const pipVid = document.getElementById("amPipCallVideo");
-      const mainVid = document.getElementById("amMainCallVideo");
-      if (pipVid) {
-        pipVid.srcObject = remoteStream;
-      } else if (mainVid) {
-        mainVid.srcObject = remoteStream;
-        mainVid.muted = false;
-      }
-      applyCallVideoFramesLayout();
+      applyVideoFramesLayout();
     } else {
       const aud = document.getElementById("amRemoteAudioEl");
-      if (aud) aud.srcObject = remoteStream;
+      if (aud) {
+        aud.srcObject = remoteStream;
+        aud.muted = false;
+      }
     }
   }
 
-  function createPeerConnectionForCall(callDocRef, isCaller, localStream, withVideo) {
+  function setupPeerConnection(callDocRef, isCaller, localStream, withVideo) {
     const pc = new RTCPeerConnection(RTC_CONFIG);
     rtcState.pc = pc;
 
@@ -1542,28 +1164,22 @@
 
     const remoteStream = new MediaStream();
     pc.ontrack = function (ev) {
-      const streams = ev.streams && ev.streams.length ? ev.streams : [remoteStream];
-      const targetStream = streams[0] || remoteStream;
-      if (!ev.streams || !ev.streams.length) {
-        targetStream.addTrack(ev.track);
-      }
-      attachRemoteStreamToStage(targetStream, withVideo);
+      const targetStream = (ev.streams && ev.streams[0]) || remoteStream;
+      if (!ev.streams || !ev.streams.length) targetStream.addTrack(ev.track);
+      attachRemoteStream(targetStream, withVideo);
     };
 
-    const candCol = callDocRef.collection(isCaller ? "callerCandidates" : "calleeCandidates");
-    const remoteCandCol = callDocRef.collection(isCaller ? "calleeCandidates" : "callerCandidates");
+    const localCands = callDocRef.collection(isCaller ? "callerCandidates" : "calleeCandidates");
+    const remoteCands = callDocRef.collection(isCaller ? "calleeCandidates" : "callerCandidates");
 
     pc.onicecandidate = function (ev) {
-      if (ev.candidate) {
-        candCol.add(ev.candidate.toJSON()).catch(function () {});
-      }
+      if (ev.candidate) localCands.add(ev.candidate.toJSON()).catch(function () {});
     };
 
-    rtcState.candUnsub = remoteCandCol.onSnapshot(function (snap) {
+    rtcState.candUnsub = remoteCands.onSnapshot(function (snap) {
       snap.docChanges().forEach(function (chg) {
         if (chg.type === "added") {
-          const c = new RTCIceCandidate(chg.doc.data());
-          pc.addIceCandidate(c).catch(function () {});
+          pc.addIceCandidate(new RTCIceCandidate(chg.doc.data())).catch(function () {});
         }
       });
     }, function () {});
@@ -1572,43 +1188,43 @@
   }
 
   async function startWebRtcCall(withVideo) {
+    if (!state.activePeerId) {
+      alert("Ouvrez la discussion avec la personne à appeler.");
+      return;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       alert("Les appels ne sont pas pris en charge sur cet appareil.");
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: Boolean(withVideo)
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: withVideo ? { facingMode: "user" } : false
       });
 
-      const { peerName } = getEls();
-      const targetTitle = (peerName && peerName.textContent.trim()) || "Contact";
-      const peerId = state.activePeerId || targetTitle;
-      const myId = getMyId() || "utilisateur";
-      const myName = getMyName();
+      const targetTitle = state.activePeerName || state.activePeerId;
+      const me = getMyId() || "utilisateur";
 
       rtcState.callType = withVideo ? "video" : "audio";
-      rtcState.peerId = peerId;
+      rtcState.peerId = state.activePeerId;
       rtcState.peerName = targetTitle;
       rtcState.direction = "outgoing";
       rtcState.answered = false;
 
       mountCallStage(targetTitle, Boolean(withVideo), stream);
-
       if (!hasDb()) return;
 
       const callDocRef = db.collection("callSignals").doc();
       rtcState.callDocId = callDocRef.id;
-      const pc = createPeerConnectionForCall(callDocRef, true, stream, Boolean(withVideo));
+      const pc = setupPeerConnection(callDocRef, true, stream, Boolean(withVideo));
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
       await callDocRef.set({
-        fromId: myId,
-        fromName: myName,
-        toId: peerId,
+        fromId: me,
+        fromName: getMyDisplayName(),
+        toId: state.activePeerId,
         toName: targetTitle,
         callType: withVideo ? "video" : "audio",
         status: "ringing",
@@ -1623,27 +1239,26 @@
           rtcState.answered = true;
           await pc.setRemoteDescription(new RTCSessionDescription(d.answer)).catch(function () {});
         } else if (d.status === "declined" || d.status === "missed" || d.status === "ended") {
-          hangupWebRtcCall(d.status === "missed");
+          hangupCall(d.status === "missed");
         }
       }, function () {});
     } catch (e) {
-      alert("Autorisez l'accès au micro et à la caméra pour démarrer l'appel.");
+      alert("Autorisez l'accès au micro et à la caméra pour appeler.");
     }
   }
 
   async function acceptIncomingCall(callDocId, data) {
-    const oldPrompt = document.getElementById("amIncomingCallModal");
-    if (oldPrompt) oldPrompt.remove();
+    const old = document.getElementById("amIncomingCallModal");
+    if (old) old.remove();
 
     const withVideo = data.callType === "video";
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: withVideo
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: withVideo ? { facingMode: "user" } : false
       });
-
       rtcState.callDocId = callDocId;
       rtcState.callType = withVideo ? "video" : "audio";
       rtcState.peerId = data.fromId || "";
@@ -1652,21 +1267,17 @@
       rtcState.answered = true;
 
       mountCallStage(rtcState.peerName, withVideo, stream);
-
       if (!hasDb()) return;
+
       const callDocRef = db.collection("callSignals").doc(String(callDocId));
-      const pc = createPeerConnectionForCall(callDocRef, false, stream, withVideo);
+      const pc = setupPeerConnection(callDocRef, false, stream, withVideo);
 
       if (data.offer) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
         await callDocRef.set(
-          {
-            status: "answered",
-            answer: { type: answer.type, sdp: answer.sdp },
-            answeredAt: Date.now()
-          },
+          { status: "answered", answer: { type: ans.type, sdp: ans.sdp }, answeredAt: Date.now() },
           { merge: true }
         );
       }
@@ -1674,18 +1285,16 @@
       rtcState.callUnsub = callDocRef.onSnapshot(function (snap) {
         if (!snap || !snap.exists) return;
         const d = snap.data() || {};
-        if (d.status === "ended" || d.status === "missed") {
-          hangupWebRtcCall(false);
-        }
+        if (d.status === "ended" || d.status === "missed") hangupCall(false);
       }, function () {});
     } catch (e) {
-      alert("Impossible d'accéder au micro ou à la caméra pour répondre.");
+      alert("Impossible d'accéder au micro ou à la caméra.");
     }
   }
 
   function declineIncomingCall(callDocId, data) {
-    const oldPrompt = document.getElementById("amIncomingCallModal");
-    if (oldPrompt) oldPrompt.remove();
+    const old = document.getElementById("amIncomingCallModal");
+    if (old) old.remove();
 
     if (hasDb() && callDocId) {
       db.collection("callSignals")
@@ -1706,52 +1315,47 @@
     });
   }
 
-  function showIncomingCallPrompt(callDocId, data) {
+  function showIncomingCallModal(callDocId, data) {
     if (document.getElementById("amIncomingCallModal")) return;
-
     const modal = document.createElement("div");
     modal.id = "amIncomingCallModal";
     modal.style.cssText =
       "position:fixed;inset:0;z-index:10070;background:rgba(11,20,26,0.88);color:#fff;display:flex;align-items:center;justify-content:center;padding:18px;";
 
-    const kindLabel = data.callType === "video" ? "📹 Appel vidéo entrant" : "📞 Appel audio entrant";
+    const kind = data.callType === "video" ? "📹 Appel vidéo entrant" : "📞 Appel audio entrant";
     modal.innerHTML = `
-      <div style="width:100%;max-width:340px;background:#111b21;border-radius:20px;padding:22px;text-align:center;box-shadow:0 12px 28px rgba(0,0,0,0.5);">
-        <div style="font-size:13px;color:#25d366;font-weight:700;margin-bottom:6px;">${kindLabel}</div>
+      <div style="width:100%;max-width:340px;background:#111b21;border-radius:20px;padding:22px;text-align:center;">
+        <div style="font-size:13px;color:#25d366;font-weight:700;margin-bottom:6px;">${kind}</div>
         <div style="font-size:21px;font-weight:700;margin-bottom:4px;">${data.fromName || data.fromId || "Contact"}</div>
         <div style="font-size:12px;color:#aebac1;margin-bottom:18px;">${data.fromId || ""}</div>
         <div style="display:flex;gap:14px;justify-content:center;">
-          <button type="button" id="amDeclineCallBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#d93025;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Refuser</button>
-          <button type="button" id="amAcceptCallBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:14px;font-weight:700;cursor:pointer;">Décrocher</button>
+          <button type="button" id="amDeclineBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#d93025;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">Refuser</button>
+          <button type="button" id="amAcceptBtn" style="padding:12px 20px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:14px;font-weight:700;cursor:pointer;">Décrocher</button>
         </div>
       </div>
     `;
-
-    modal.querySelector("#amDeclineCallBtn").addEventListener("click", function () {
+    modal.querySelector("#amDeclineBtn").addEventListener("click", function () {
       declineIncomingCall(callDocId, data);
     });
-    modal.querySelector("#amAcceptCallBtn").addEventListener("click", function () {
+    modal.querySelector("#amAcceptBtn").addEventListener("click", function () {
       acceptIncomingCall(callDocId, data);
     });
-
     document.body.appendChild(modal);
   }
 
-  function initWebRtcCallSignaling() {
-    window.startCall = startWebRtcCall;
+  function initCallSignaling() {
     if (!hasDb() || rtcState.incomingUnsub) return;
-
     const startup = Date.now();
     rtcState.incomingUnsub = db.collection("callSignals").onSnapshot(function (snap) {
-      const myId = getMyId();
+      const me = getMyId();
       snap.docChanges().forEach(function (chg) {
         if (chg.type !== "added" && chg.type !== "modified") return;
         const d = chg.doc.data() || {};
-        if (!myId || d.toId !== myId) return;
+        if (!me || d.toId !== me) return;
         if (Number(d.createdAt || 0) < startup - 4000) return;
 
         if (d.status === "ringing") {
-          showIncomingCallPrompt(chg.doc.id, d);
+          showIncomingCallModal(chg.doc.id, d);
         } else if (d.status === "missed" || d.status === "ended") {
           const prompt = document.getElementById("amIncomingCallModal");
           if (prompt) prompt.remove();
@@ -1772,64 +1376,82 @@
     }, function () {});
   }
 
-  function renderInviteBox() {
-    const composer = document.getElementById("chatComposer");
-    if (!composer || !composer.parentNode) return;
-
-    let box = document.getElementById("amInviteBox");
-    if (!box) {
-      box = document.createElement("div");
-      box.id = "amInviteBox";
-      box.style.cssText =
-        "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:#f0f2f5;border-top:1px solid #d1d7db;font-size:12px;color:#111b21;";
-      composer.parentNode.insertBefore(box, composer);
-    }
-
-    const inviteUrl = getPersonalInviteLink();
-    box.innerHTML = `
-      <div style="min-width:0;flex:1;">
-        <div style="font-weight:700;color:#075e54;">Invitation Africa Messenger</div>
-        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#3b4a54;">
-          Rejoignez Africa Messenger — discutez simplement avec vos proches : ${inviteUrl}
-        </div>
-      </div>
-      <button type="button" id="amCopyInviteBtn"
-        style="padding:6px 11px;border:none;border-radius:12px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;">
-        Copier le lien
-      </button>
-    `;
-
-    const copyBtn = box.querySelector("#amCopyInviteBtn");
-    if (copyBtn) {
-      copyBtn.addEventListener("click", function () {
-        copyInviteLink(copyBtn);
+  function openCallMenuMask() {
+    openModal("Appel", function (body, _a, close) {
+      [
+        { label: "📞 Appel vocal", fn: function () { startWebRtcCall(false); } },
+        { label: "📹 Appel vidéo", fn: function () { startWebRtcCall(true); } },
+        {
+          label: "🔗 Envoyer le lien d'appel",
+          fn: function () {
+            const { messageInput } = getEls();
+            if (messageInput) {
+              messageInput.value = INVITE_MSG + getPersonalInviteLink();
+              syncComposerButtons();
+            }
+          }
+        }
+      ].forEach(function (item) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = item.label;
+        b.style.cssText =
+          "display:block;width:100%;text-align:left;padding:11px 12px;margin-bottom:8px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;color:#111b21;font-size:14px;font-weight:700;cursor:pointer;";
+        b.addEventListener("click", function () {
+          close();
+          item.fn();
+        });
+        body.appendChild(b);
       });
-    }
+    });
   }
 
-  function openContactAndChat(name, phone, country) {
-    const cleanP = cleanPhone(phone, (getSession() && getSession().countryCode) || "+229");
-    if (!cleanP) return;
-    const cleanN = String(name || cleanP).trim();
-    upsertContactRecord(cleanN, cleanP, country || "", "Africa Messenger");
+  function openContactProfileMask() {
+    const name = state.activePeerName || "Contact";
+    const phone = state.activePeerId || "";
+    const country = state.activePeerCountry || "";
 
-    if (hasDb()) {
-      db.collection("contacts")
-        .doc(cleanP)
-        .set({ name: cleanN, phone: cleanP, country: country || "", updatedAt: Date.now() }, { merge: true })
-        .catch(function () {});
-    }
+    openModal(name, function (body, _a, close) {
+      body.innerHTML = `
+        <div style="text-align:center;padding:8px 0 14px;border-bottom:1px solid #f0f2f5;margin-bottom:12px;">
+          <div style="font-size:18px;font-weight:700;color:#111b21;">${name}</div>
+          <div style="font-size:13px;color:#667781;margin-top:2px;">${phone} ${country ? "• " + country : ""}</div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <button type="button" id="amProfVoice" style="flex:1;padding:9px;border:none;border-radius:10px;background:#e7f8ee;color:#075e54;font-weight:700;cursor:pointer;">📞 Voix</button>
+          <button type="button" id="amProfVideo" style="flex:1;padding:9px;border:none;border-radius:10px;background:#e7f8ee;color:#075e54;font-weight:700;cursor:pointer;">📹 Vidéo</button>
+          <button type="button" id="amProfShare" style="flex:1;padding:9px;border:none;border-radius:10px;background:#f0f2f5;color:#111b21;font-weight:700;cursor:pointer;">🔗 Partager</button>
+        </div>
+        <button type="button" id="amProfEdit" style="display:block;width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;border-radius:10px;border:1px solid #e9edef;background:#fff;font-weight:600;cursor:pointer;">✏️ Modifier le nom</button>
+        <button type="button" id="amProfInvite" style="display:block;width:100%;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#fff;font-weight:600;cursor:pointer;">📋 Copier le lien d'invitation</button>
+      `;
 
-    state.activePeerId = cleanP;
-    state.activeGroupId = "";
-    const { peerName, peerStatus } = getEls();
-    if (peerName) peerName.textContent = cleanN;
-    if (peerStatus) peerStatus.textContent = cleanP + (country ? " • " + country : "");
-
-    recordChatInStore(cleanP, cleanN, cleanP, "Nouvelle discussion", false);
-    renderInviteBox();
-    watchPeerPresence(cleanP);
-    switchTab("chats");
+      body.querySelector("#amProfVoice").addEventListener("click", function () {
+        close();
+        startWebRtcCall(false);
+      });
+      body.querySelector("#amProfVideo").addEventListener("click", function () {
+        close();
+        startWebRtcCall(true);
+      });
+      body.querySelector("#amProfShare").addEventListener("click", function (ev) {
+        copyTextToClipboard(INVITE_MSG + getPersonalInviteLink(), ev.currentTarget, "Copié ✓");
+      });
+      body.querySelector("#amProfInvite").addEventListener("click", function (ev) {
+        copyTextToClipboard(getPersonalInviteLink(), ev.currentTarget, "Lien copié ✓");
+      });
+      body.querySelector("#amProfEdit").addEventListener("click", function () {
+        const nextName = window.prompt("Nouveau nom pour ce contact :", name);
+        if (nextName && nextName.trim() && phone) {
+          upsertContact(nextName.trim(), phone, country, "Africa Messenger");
+          state.activePeerName = nextName.trim();
+          const { peerName } = getEls();
+          if (peerName) peerName.textContent = nextName.trim();
+          close();
+          renderHomeScreen();
+        }
+      });
+    });
   }
 
   function openNewContactModal() {
@@ -1841,11 +1463,8 @@
 
     openModal("Nouveau contact", function (body, actions, close) {
       body.innerHTML = `
-        <p style="margin:0 0 10px;font-size:13px;color:#667781;">
-          Identifiez le pays et le numéro, puis cliquez sur Discuter pour enregistrer le contact et ouvrir la discussion.
-        </p>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nom du contact</label>
-        <input id="amNcName" type="text" placeholder="Ex. Kofi Mensah"
+        <input id="amNcName" type="text" placeholder="Ex. La Grâce Divine"
           style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;margin-bottom:10px;" />
 
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Pays</label>
@@ -1854,7 +1473,7 @@
           ${countryOpts}
         </select>
 
-        <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <div style="display:flex;gap:8px;">
           <div style="width:86px;flex-shrink:0;">
             <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Indicatif</label>
             <input id="amNcCode" type="text" value="${sess.countryCode || "+229"}"
@@ -1862,7 +1481,7 @@
           </div>
           <div style="flex:1;">
             <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Numéro de téléphone</label>
-            <input id="amNcPhone" type="tel" placeholder="Ex. 01 90 00 00 00"
+            <input id="amNcPhone" type="tel" placeholder="Ex. 97 93 49 42"
               style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;" />
           </div>
         </div>
@@ -1877,549 +1496,136 @@
         });
       }
 
-      const goBtn = document.createElement("button");
-      goBtn.type = "button";
-      goBtn.textContent = "Discuter";
-      goBtn.style.cssText =
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Discuter";
+      btn.style.cssText =
         "padding:8px 18px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-weight:700;cursor:pointer;";
-      goBtn.addEventListener("click", function () {
+      btn.addEventListener("click", function () {
         const nVal = (body.querySelector("#amNcName").value || "").trim();
-        const cName = (body.querySelector("#amNcCountry").value || "").trim();
+        const cVal = (body.querySelector("#amNcCountry").value || "").trim();
         const codeVal = (body.querySelector("#amNcCode").value || "+229").trim();
         const rawP = (body.querySelector("#amNcPhone").value || "").trim();
         const fullP = cleanPhone(rawP, codeVal);
         if (!fullP) return;
         close();
-        openContactAndChat(nVal || fullP, fullP, cName);
+        openDirectChat(nVal || fullP, fullP, cVal);
       });
-      actions.appendChild(goBtn);
+      actions.appendChild(btn);
     });
   }
 
-  function importContactsFromDeviceOrVcf() {
-    if (navigator.contacts && typeof navigator.contacts.select === "function") {
-      navigator.contacts
-        .select(["name", "tel"], { multiple: true })
-        .then(function (picked) {
-          if (!picked || !picked.length) return;
-          picked.forEach(function (item) {
-            const cName = (item.name && item.name[0]) || "Contact";
-            const cPhone = (item.tel && item.tel[0]) || "";
-            upsertContactRecord(cName, cPhone, "", "Répertoire téléphone");
-          });
-          renderTabView("contacts");
-        })
-        .catch(function () {
-          pickVcfContactsFile();
-        });
-      return;
-    }
-    pickVcfContactsFile();
-  }
-
-  function pickVcfContactsFile() {
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = ".vcf,text/vcard";
-    inp.style.display = "none";
-    inp.addEventListener("change", function () {
-      const f = inp.files && inp.files[0];
-      if (!f) return;
-      const reader = new FileReader();
-      reader.onload = function () {
-        const raw = String(reader.result || "");
-        const lines = raw.split(/\r?\n/);
-        let curName = "";
-        let curTel = "";
-
-        function pushCard() {
-          if (curTel) {
-            upsertContactRecord(curName || curTel, curTel, "", "Carnet / SIM (.vcf)");
-          }
-          curName = "";
-          curTel = "";
-        }
-
-        lines.forEach(function (line) {
-          if (/^BEGIN:VCARD/i.test(line)) {
-            curName = "";
-            curTel = "";
-          } else if (/^FN[:;]/i.test(line)) {
-            curName = line.replace(/^FN[^:]*:/i, "").trim();
-          } else if (/^TEL[:;]/i.test(line)) {
-            curTel = line.replace(/^TEL[^:]*:/i, "").trim();
-          } else if (/^END:VCARD/i.test(line)) {
-            pushCard();
-          }
-        });
-
-        renderTabView("contacts");
-      };
-      reader.readAsText(f);
-    });
-    document.body.appendChild(inp);
-    inp.click();
-    setTimeout(function () {
-      inp.remove();
-    }, 3000);
-  }
-
-  function openNewGroupModal() {
-    const contacts = readStore(KEYS.contacts, []);
-    const checks = contacts.length
-      ? contacts
-          .map(function (c, idx) {
-            return `
-            <label style="display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #f0f2f5;font-size:13px;">
-              <input type="checkbox" class="am-grp-chk" value="${c.phone}" id="amGrpChk_${idx}" />
-              <span>${c.name || c.phone} (${c.phone})</span>
-            </label>
-          `;
-          })
-          .join("")
-      : `<div style="font-size:12px;color:#667781;padding:6px 0;">Ajoutez un numéro supplémentaire ou importez des contacts.</div>`;
-
-    openModal("Nouveau groupe", function (body, actions, close) {
-      body.innerHTML = `
-        <p style="margin:0 0 10px;font-size:13px;color:#667781;">
-          Donnez un nom au groupe et sélectionnez les contacts à ajouter.
-        </p>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Nom du groupe</label>
-        <input id="amGrpName" type="text" placeholder="Ex. Famille, Commerce, Équipe..."
-          style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;margin-bottom:10px;" />
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Ajouter un numéro supplémentaire (facultatif)</label>
-        <input id="amGrpExtra" type="tel" placeholder="+229 01 90 00 00 00"
-          style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;margin-bottom:10px;" />
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Sélectionner vos contacts :</label>
-        <div style="max-height:140px;overflow-y:auto;border:1px solid #e9edef;border-radius:10px;padding:4px 8px;">${checks}</div>
-      `;
-
-      const createBtn = document.createElement("button");
-      createBtn.type = "button";
-      createBtn.textContent = "Créer le groupe";
-      createBtn.style.cssText =
-        "padding:8px 18px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-weight:700;cursor:pointer;";
-      createBtn.addEventListener("click", function () {
-        const gName = (body.querySelector("#amGrpName").value || "").trim();
-        if (!gName) return;
-        const members = [];
-        body.querySelectorAll(".am-grp-chk:checked").forEach(function (chk) {
-          if (chk.value && members.indexOf(chk.value) === -1) members.push(chk.value);
-        });
-        const extraRaw = (body.querySelector("#amGrpExtra").value || "").trim();
-        if (extraRaw) {
-          extraRaw.split(",").forEach(function (part) {
-            const p = cleanPhone(part, (getSession() && getSession().countryCode) || "+229");
-            if (p && members.indexOf(p) === -1) members.push(p);
-          });
-        }
-        const groupId = "grp_" + Date.now();
-        const groups = readStore(KEYS.groups, []);
-        const newGrp = { id: groupId, name: gName, members: members, createdAt: Date.now() };
-        groups.unshift(newGrp);
-        writeStore(KEYS.groups, groups);
-
-        if (hasDb()) {
-          db.collection("groups").doc(groupId).set(newGrp, { merge: true }).catch(function () {});
-        }
-
-        state.activeGroupId = groupId;
-        state.activePeerId = "";
-        const { peerName, peerStatus } = getEls();
-        if (peerName) peerName.textContent = gName;
-        if (peerStatus) peerStatus.textContent = (members.length || 1) + " membre(s)";
-
-        recordChatInStore(groupId, gName, "", (members.length || 1) + " membre(s)", true);
-        close();
-        switchTab("chats");
-      });
-      actions.appendChild(createBtn);
-    });
-  }
-
-  function openAddMembersModal(groupObj) {
-    const contacts = readStore(KEYS.contacts, []);
-    const members = Array.isArray(groupObj.members) ? groupObj.members.slice() : [];
-    const candidates = contacts.filter(function (c) {
-      return members.indexOf(c.phone) === -1;
-    });
-
-    const checksHtml = candidates.length
-      ? candidates
-          .map(function (c) {
-            return `
-            <label style="display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #f0f2f5;font-size:13px;">
-              <input type="checkbox" class="am-add-mem-chk" value="${c.phone}" />
-              <span>${c.name || c.phone} (${c.phone})</span>
-            </label>
-          `;
-          })
-          .join("")
-      : `<div style="font-size:12px;color:#667781;padding:6px 0;">Tous vos contacts enregistrés sont déjà présents.</div>`;
-
-    openModal("Ajouter des membres — " + groupObj.name, function (body, actions, close) {
-      body.innerHTML = `
-        <div style="font-size:12px;color:#667781;margin-bottom:8px;">Membres actuels : ${members.length}</div>
-        <div style="max-height:140px;overflow-y:auto;border:1px solid #e9edef;border-radius:10px;padding:4px 8px;margin-bottom:10px;">${checksHtml}</div>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Ajouter un numéro (avec indicatif)</label>
-        <input id="amAddMemPhone" type="tel" placeholder="+229 01 90 00 00 00"
-          style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;" />
-      `;
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.textContent = "Ajouter";
-      saveBtn.style.cssText =
-        "padding:8px 18px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-weight:700;cursor:pointer;";
-      saveBtn.addEventListener("click", function () {
-        body.querySelectorAll(".am-add-mem-chk:checked").forEach(function (chk) {
-          if (chk.value && members.indexOf(chk.value) === -1) members.push(chk.value);
-        });
-        const extra = cleanPhone(body.querySelector("#amAddMemPhone").value, (getSession() && getSession().countryCode) || "+229");
-        if (extra && members.indexOf(extra) === -1) members.push(extra);
-
-        const updatedGroups = readStore(KEYS.groups, []).map(function (g) {
-          if (g.id === groupObj.id) {
-            return Object.assign({}, g, { members: members, updatedAt: Date.now() });
-          }
-          return g;
-        });
-        writeStore(KEYS.groups, updatedGroups);
-
-        if (hasDb()) {
-          db.collection("groups")
-            .doc(String(groupObj.id))
-            .set({ members: members, updatedAt: Date.now() }, { merge: true })
-            .catch(function () {});
-        }
-
-        close();
-        renderTabView("groups");
-      });
-      actions.appendChild(saveBtn);
-    });
-  }
-
-  function openStatusModal() {
-    openModal("Publier un statut", function (body, actions, close) {
-      body.innerHTML = `
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Votre statut</label>
-        <textarea id="amStText" rows="3" placeholder="Partagez une actu, une annonce ou un lien..."
-          style="width:100%;padding:10px 12px;border:1px solid #d1d7db;border-radius:10px;font-size:14px;margin-bottom:10px;"></textarea>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Photo (optionnel)</label>
-        <input id="amStPhoto" type="file" accept="image/*" style="font-size:12px;" />
-        <img id="amStPreview" src="" alt="" style="display:none;width:100%;max-height:150px;object-fit:cover;border-radius:10px;margin-top:8px;" />
-      `;
-
-      const pInp = body.querySelector("#amStPhoto");
-      const prev = body.querySelector("#amStPreview");
-      if (pInp && prev) {
-        pInp.addEventListener("change", function () {
-          const f = pInp.files && pInp.files[0];
-          if (!f) return;
-          const reader = new FileReader();
-          reader.onload = function () {
-            prev.src = reader.result;
-            prev.dataset.photo = reader.result;
-            prev.style.display = "block";
-          };
-          reader.readAsDataURL(f);
-        });
-      }
-
-      const pubBtn = document.createElement("button");
-      pubBtn.type = "button";
-      pubBtn.textContent = "Publier";
-      pubBtn.style.cssText =
-        "padding:8px 18px;border:none;border-radius:18px;background:#25d366;color:#0b141a;font-weight:700;cursor:pointer;";
-      pubBtn.addEventListener("click", function () {
-        const txt = (body.querySelector("#amStText").value || "").trim();
-        const photo = (prev && prev.dataset.photo) || "";
-        if (!txt && !photo) return;
-        const item = {
-          id: "st_" + Date.now(),
-          author: getMyName(),
-          text: txt,
-          photoUrl: photo,
-          createdAt: Date.now()
-        };
-        const list = readStore(KEYS.statuses, []);
-        list.unshift(item);
-        writeStore(KEYS.statuses, list.slice(0, 40));
-
-        if (hasDb()) {
-          db.collection("statuses").doc(item.id).set(item, { merge: true }).catch(function () {});
-        }
-        close();
-        renderTabView("groups");
-      });
-      actions.appendChild(pubBtn);
-    });
-  }
-
-  function viewStatusFull(item) {
-    if (!item) return;
-    const old = document.getElementById("amStatusReader");
-    if (old) old.remove();
-
-    const wrap = document.createElement("div");
-    wrap.id = "amStatusReader";
-    wrap.style.cssText =
-      "position:fixed;inset:0;z-index:10055;background:#0b141a;color:#fff;display:flex;flex-direction:column;justify-content:space-between;padding:18px;";
-
-    wrap.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;">
-        <div>
-          <div style="font-size:16px;font-weight:700;">${item.author || "Contact"}</div>
-          <div style="font-size:12px;opacity:0.75;">Statut • ${formatTime(item.createdAt)}</div>
-        </div>
-        <button type="button" id="amCloseStatusBtn" style="border:none;background:rgba(255,255,255,0.2);color:#fff;width:36px;height:36px;border-radius:50%;font-size:18px;cursor:pointer;">✕</button>
-      </div>
-      <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;">
-        ${item.photoUrl ? `<img src="${item.photoUrl}" alt="" style="max-width:100%;max-height:55dvh;border-radius:12px;" />` : ""}
-        ${item.text ? `<div style="font-size:20px;font-weight:600;max-width:360px;">${item.text}</div>` : ""}
-      </div>
-      <div style="text-align:center;font-size:12px;opacity:0.7;">Africa Messenger</div>
-    `;
-    wrap.querySelector("#amCloseStatusBtn").addEventListener("click", function () {
-      wrap.remove();
-    });
-    document.body.appendChild(wrap);
-  }
-
-  function ensureTabContainer() {
+  function ensureScreenBox() {
     const { chatMain } = getEls();
     if (!chatMain) return null;
-    let box = document.getElementById("amTabView");
+    let box = document.getElementById("amScreenView");
     if (!box) {
       box = document.createElement("div");
-      box.id = "amTabView";
-      box.style.cssText = "display:none;";
+      box.id = "amScreenView";
+      box.style.cssText = "display:none;padding:10px;background:#ffffff;min-height:100%;";
       chatMain.appendChild(box);
     }
     return box;
   }
 
-  function renderLiveChatsStrip() {
-    const strip = document.getElementById("amLiveContactsStrip");
-    if (!strip) return;
-    const chats = readStore(KEYS.chats, []);
-    if (!chats.length) {
-      strip.innerHTML = `<span style="font-size:12px;color:#667781;">Appuyez sur + pour ajouter un contact ou créer un groupe.</span>`;
-      return;
+  function renderHomeScreen() {
+    const box = ensureScreenBox();
+    if (!box) return;
+    const contacts = readStore(KEYS.contacts, []).filter(function (c) {
+      const q = (state.searchQuery || "").toLowerCase();
+      return (
+        !q ||
+        (c.name || "").toLowerCase().indexOf(q) !== -1 ||
+        (c.phone || "").toLowerCase().indexOf(q) !== -1
+      );
+    });
+
+    const rowsHtml = contacts.length
+      ? contacts
+          .map(function (c, i) {
+            const activeBadge = state.activePeerId === c.phone ? " • Ouverte" : "";
+            return `
+            <div data-pick-ct="${i}" style="display:flex;align-items:center;justify-content:space-between;padding:11px 6px;border-bottom:1px solid #f0f2f5;cursor:pointer;">
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:15px;font-weight:700;color:#111b21;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name || c.phone}</div>
+                <div style="font-size:12px;color:#667781;">${c.phone}${activeBadge}</div>
+              </div>
+              <span style="font-size:12px;font-weight:700;color:#128c7e;">Discuter</span>
+            </div>
+          `;
+          })
+          .join("")
+      : `<div style="font-size:13px;color:#667781;padding:14px 6px;">Aucun contact enregistré. Cliquez sur « + Nouveau contact » pour démarrer.</div>`;
+
+    box.innerHTML = `
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input id="amHomeSearch" type="search" value="${state.searchQuery}" placeholder="Rechercher..."
+          style="flex:1;padding:8px 12px;border:1px solid #d1d7db;border-radius:999px;font-size:13px;" />
+        <button type="button" id="amHomeNewCt" style="padding:8px 14px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-weight:700;font-size:12px;cursor:pointer;">+ Contact</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:#f0f2f5;border-radius:10px;margin-bottom:8px;">
+        <span style="font-size:12px;color:#111b21;">Lien d'invitation</span>
+        <button type="button" id="amHomeCopyLink" style="padding:5px 10px;border:none;border-radius:10px;background:#128c7e;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Copier le lien</button>
+      </div>
+      ${rowsHtml}
+    `;
+
+    const sInp = box.querySelector("#amHomeSearch");
+    if (sInp) {
+      sInp.addEventListener("input", function () {
+        state.searchQuery = sInp.value.trim();
+        renderHomeScreen();
+      });
     }
-
-    strip.innerHTML = chats
-      .slice(0, 15)
-      .map(function (c, i) {
-        return `
-        <button type="button" data-strip-i="${i}"
-          style="display:flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid #d1d7db;border-radius:999px;background:#f0f2f5;color:#111b21;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;flex-shrink:0;">
-          <span>${c.isGroup ? "👥" : "💬"}</span>
-          <span>${c.name}</span>
-        </button>
-      `;
-      })
-      .join("");
-
-    strip.querySelectorAll("[data-strip-i]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const ch = chats[Number(btn.dataset.stripI)];
-        if (!ch) return;
-        if (ch.isGroup) {
-          state.activeGroupId = ch.id;
-          state.activePeerId = "";
-          const { peerName, peerStatus } = getEls();
-          if (peerName) peerName.textContent = ch.name;
-          if (peerStatus) peerStatus.textContent = ch.lastMessage || "Groupe";
-          switchTab("chats");
-        } else {
-          openContactAndChat(ch.name, ch.phone || ch.id, "");
-        }
+    box.querySelector("#amHomeNewCt").addEventListener("click", openNewContactModal);
+    box.querySelector("#amHomeCopyLink").addEventListener("click", function (ev) {
+      copyTextToClipboard(INVITE_MSG + getPersonalInviteLink(), ev.currentTarget, "Copié ✓");
+    });
+    box.querySelectorAll("[data-pick-ct]").forEach(function (el) {
+      el.addEventListener("click", function () {
+        const c = contacts[Number(el.dataset.pickCt)];
+        if (c) openDirectChat(c.name, c.phone, c.country || "");
       });
     });
   }
 
-  function renderTabView(tabName) {
-    const box = ensureTabContainer();
+  function renderSecondaryScreen(tabName) {
+    const box = ensureScreenBox();
     if (!box) return;
-
-    if (tabName === "chats") {
-      box.style.display = "none";
-      renderLiveChatsStrip();
-      return;
-    }
-
     box.style.display = "block";
-    const contacts = readStore(KEYS.contacts, []);
-    const groups = readStore(KEYS.groups, []);
-    const statuses = readStore(KEYS.statuses, []);
     const sess = getSession() || {};
 
     if (tabName === "contacts") {
-      const contactRows = contacts.length
-        ? contacts
-            .map(function (c, idx) {
-              const badge = (c.phone || "AM").replace(/\D/g, "").slice(-2) || "AM";
+      renderHomeScreen();
+    } else if (tabName === "calls") {
+      const missed = readStore(KEYS.calls, []);
+      const rows = missed.length
+        ? missed
+            .map(function (m) {
+              const kind = m.callType === "video" ? "Appel vidéo" : "Appel audio";
               return `
-              <div data-ct-open="${idx}" style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #f0f2f5;cursor:pointer;">
-                <span style="width:40px;height:40px;border-radius:50%;background:#f0f2f5;color:#111b21;font-weight:700;font-size:13px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${badge}</span>
-                <div style="min-width:0;flex:1;">
-                  <div style="font-size:14px;font-weight:700;color:#111b21;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name || c.phone}</div>
-                  <div style="font-size:12px;color:#667781;">${c.phone} • ${c.source || "Africa Messenger"}</div>
-                </div>
+              <div style="padding:10px 6px;border-bottom:1px solid #f0f2f5;">
+                <div style="font-size:14px;font-weight:700;">${m.peerName}</div>
+                <div style="font-size:12px;color:#d93025;">${kind} • ${formatTime(m.createdAt)}</div>
               </div>
             `;
             })
             .join("")
-        : `<div style="font-size:13px;color:#667781;padding:8px 0;">Aucun contact encore. Cliquez sur « Nouveau contact (Nom & Numéro) » ou importez depuis votre téléphone / .vcf.</div>`;
-
+        : `<div style="font-size:13px;color:#667781;padding:12px 6px;">Aucun appel récent. Ouvrez un contact pour lancer un appel audio ou vidéo.</div>`;
+      box.innerHTML = `<div style="font-size:14px;font-weight:700;margin-bottom:8px;">Appels</div>${rows}`;
+    } else if (tabName === "tools") {
       box.innerHTML = `
-        <div class="am-tab-panel">
-          <div style="font-size:16px;font-weight:700;color:#111b21;">Sélectionner un contact</div>
-          <div style="font-size:12px;color:#667781;margin-bottom:10px;">${contacts.length} contact(s)</div>
-
-          <button type="button" id="amActNewGroup" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:9px 4px;border:none;background:#fff;font-size:14px;font-weight:600;cursor:pointer;">
-            <span style="width:38px;height:38px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;">👥+</span>
-            <span>Nouveau groupe</span>
-          </button>
-
-          <button type="button" id="amActNewContact" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:9px 4px;border:none;background:#fff;font-size:14px;font-weight:600;cursor:pointer;">
-            <span style="width:38px;height:38px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;">👤+</span>
-            <span>Nouveau contact (Nom & Numéro)</span>
-          </button>
-
-          <button type="button" id="amActPhoneImport" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:9px 4px;border:none;background:#fff;font-size:14px;font-weight:600;cursor:pointer;">
-            <span style="width:38px;height:38px;border-radius:50%;background:#25d366;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:16px;">📇</span>
-            <span>Contacts du téléphone (.vcf / Carnet)</span>
-          </button>
+        <div style="padding:12px;border:1px solid #e9edef;border-radius:12px;margin-bottom:10px;">
+          <div style="font-size:15px;font-weight:700;">${sess.name || "Utilisateur"}${sess.username ? " (" + sess.username + ")" : ""}</div>
+          <div style="font-size:12px;color:#667781;margin-top:2px;">${sess.phone || ""} • ${sess.country || ""}</div>
         </div>
-
-        <div class="am-tab-panel">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:8px;background:#f0f2f5;border-radius:10px;">
-            <span style="font-size:12px;color:#111b21;">Inviter un proche à s'inscrire</span>
-            <button type="button" id="amCopyInviteContactsBtn" style="padding:6px 10px;border:none;border-radius:10px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">Copier le lien</button>
-          </div>
-          <div style="font-size:13px;font-weight:700;color:#667781;margin-bottom:6px;">Contacts sur Africa Messenger & Téléphone</div>
-          ${contactRows}
-        </div>
+        <button type="button" id="amOptInvite" style="display:block;width:100%;text-align:left;padding:11px 12px;margin-bottom:8px;border:none;border-radius:10px;background:#e7f8ee;color:#075e54;font-weight:700;font-size:13px;cursor:pointer;">🔗 Copier le lien d'invitation</button>
+        <button type="button" id="amOptLogout" style="display:block;width:100%;text-align:left;padding:11px 12px;border:none;border-radius:10px;background:#fdecea;color:#d93025;font-weight:700;font-size:13px;cursor:pointer;">🚪 Se déconnecter</button>
       `;
-
-      box.querySelector("#amActNewGroup").addEventListener("click", openNewGroupModal);
-      box.querySelector("#amActNewContact").addEventListener("click", openNewContactModal);
-      box.querySelector("#amActPhoneImport").addEventListener("click", importContactsFromDeviceOrVcf);
-      const copyInCt = box.querySelector("#amCopyInviteContactsBtn");
-      if (copyInCt) {
-        copyInCt.addEventListener("click", function () {
-          copyInviteLink(copyInCt);
-        });
-      }
-      box.querySelectorAll("[data-ct-open]").forEach(function (el) {
-        el.addEventListener("click", function () {
-          const c = contacts[Number(el.dataset.ctOpen)];
-          if (c) openContactAndChat(c.name, c.phone, c.country || "");
-        });
+      box.querySelector("#amOptInvite").addEventListener("click", function (ev) {
+        copyTextToClipboard(INVITE_MSG + getPersonalInviteLink(), ev.currentTarget, "Copié ✓");
       });
-    } else if (tabName === "groups") {
-      const grpHtml = groups.length
-        ? groups
-            .map(function (g, idx) {
-              const count = (g.members && g.members.length) || 1;
-              return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 4px;border-bottom:1px solid #f0f2f5;">
-                <div data-grp-open="${idx}" style="cursor:pointer;flex:1;">
-                  <div style="font-size:15px;font-weight:700;">${g.name}</div>
-                  <div style="font-size:12px;color:#667781;">${count} membre(s)</div>
-                </div>
-                <button type="button" data-grp-add-mem="${idx}" style="padding:6px 10px;border:none;border-radius:12px;background:#128c7e;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">+ Membres</button>
-              </div>
-            `;
-            })
-            .join("")
-        : `<div style="font-size:13px;color:#667781;">Aucun groupe créé.</div>`;
-
-      const stHtml = statuses.length
-        ? statuses
-            .map(function (st, idx) {
-              return `
-              <button type="button" data-st-read="${idx}" style="display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;padding:9px 4px;border:none;border-bottom:1px solid #f0f2f5;background:#fff;cursor:pointer;">
-                <div>
-                  <div style="font-size:14px;font-weight:700;">${st.author || "Membre"}</div>
-                  <div style="font-size:12px;color:#667781;">${st.text || "📷 Photo"} • ${formatTime(st.createdAt)}</div>
-                </div>
-                <span style="font-size:12px;font-weight:700;color:#128c7e;">Lire</span>
-              </button>
-            `;
-            })
-            .join("")
-        : `<div style="font-size:12px;color:#667781;">Aucun statut récent.</div>`;
-
-      box.innerHTML = `
-        <div class="am-tab-panel">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <div style="font-size:15px;font-weight:700;">Groupes</div>
-            <button type="button" id="amBtnCreateGrpTab" style="padding:7px 12px;border:none;border-radius:16px;background:#25d366;color:#0b141a;font-size:12px;font-weight:700;cursor:pointer;">+ Nouveau groupe</button>
-          </div>
-          ${grpHtml}
-        </div>
-
-        <div class="am-tab-panel">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <div style="font-size:15px;font-weight:700;">Statuts</div>
-            <button type="button" id="amBtnPubStatusTab" style="padding:7px 12px;border:none;border-radius:16px;background:#128c7e;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">+ Statut</button>
-          </div>
-          ${stHtml}
-        </div>
-      `;
-
-      box.querySelector("#amBtnCreateGrpTab").addEventListener("click", openNewGroupModal);
-      box.querySelector("#amBtnPubStatusTab").addEventListener("click", openStatusModal);
-
-      box.querySelectorAll("[data-grp-open]").forEach(function (el) {
-        el.addEventListener("click", function () {
-          const g = groups[Number(el.dataset.grpOpen)];
-          if (!g) return;
-          state.activeGroupId = g.id;
-          state.activePeerId = "";
-          const { peerName, peerStatus } = getEls();
-          if (peerName) peerName.textContent = g.name;
-          if (peerStatus) peerStatus.textContent = ((g.members && g.members.length) || 1) + " membre(s)";
-          recordChatInStore(g.id, g.name, "", ((g.members && g.members.length) || 1) + " membre(s)", true);
-          switchTab("chats");
-        });
-      });
-
-      box.querySelectorAll("[data-grp-add-mem]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          const g = groups[Number(btn.dataset.grpAddMem)];
-          if (g) openAddMembersModal(g);
-        });
-      });
-
-      box.querySelector("#amToolAddCt").addEventListener("click", openNewContactModal);
-      box.querySelector("#amToolAddGrp").addEventListener("click", openNewGroupModal);
-      box.querySelector("#amToolLogout").addEventListener("click", logoutSession);
-      box.querySelector("#amToolQuickReplies").addEventListener("click", function () {
-        openModal("Réponses rapides", function (b, _a, close) {
-          state.quickReplies.forEach(function (q) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.textContent = q;
-            btn.style.cssText =
-              "display:block;width:100%;text-align:left;padding:9px 10px;margin-bottom:6px;background:#f0f2f5;border:1px solid #d1d7db;border-radius:8px;font-size:13px;cursor:pointer;";
-            btn.addEventListener("click", function () {
-              const { messageInput } = getEls();
-              if (messageInput) {
-                messageInput.value = q;
-                syncComposerButtons();
-              }
-              close();
-              switchTab("chats");
-            });
-            b.appendChild(btn);
-          });
-        });
-      });
+      box.querySelector("#amOptLogout").addEventListener("click", logoutSession);
     }
   }
 
@@ -2427,116 +1633,211 @@
     state.activeTab = tabName;
     const { messagesList } = getEls();
     const composer = document.getElementById("chatComposer");
-    const filterBar = document.getElementById("amFilterBar");
-    const strip = document.getElementById("amLiveContactsStrip");
-    const inviteBox = document.getElementById("amInviteBox");
+    const box = ensureScreenBox();
 
     document.querySelectorAll("#amBottomNav .am-nav-btn").forEach(function (btn) {
       btn.classList.toggle("active", btn.dataset.tab === tabName);
     });
 
-    if (tabName === "chats") {
+    if (tabName === "chats" && state.activePeerId) {
+      if (box) box.style.display = "none";
       if (messagesList) messagesList.style.display = "";
       if (composer) composer.style.display = "";
-      if (filterBar) filterBar.style.display = "";
-      if (strip) strip.style.display = "";
-      if (inviteBox && state.activePeerId) inviteBox.style.display = "flex";
     } else {
       if (messagesList) messagesList.style.display = "none";
       if (composer) composer.style.display = "none";
-      if (filterBar) filterBar.style.display = "none";
-      if (strip) strip.style.display = "none";
-      if (inviteBox) inviteBox.style.display = "none";
+      renderSecondaryScreen(tabName === "chats" ? "contacts" : tabName);
+    }
+  }
+
+  function logoutSession() {
+    if (!window.confirm("Voulez-vous vous déconnecter ?")) return;
+    if (state.threadUnsub) {
+      state.threadUnsub();
+      state.threadUnsub = null;
+    }
+    state.activePeerId = "";
+    state.activePeerName = "";
+    state.activeGroupId = "";
+    state.activeGroupName = "";
+    clearReplyOrEdit();
+    localStorage.removeItem(KEYS.session);
+    mountOnboardingIfNeeded();
+  }
+
+  function mountOnboardingIfNeeded() {
+    const existing = document.getElementById("amOnboardingLayer");
+    if (existing) existing.remove();
+
+    const accepted = localStorage.getItem(KEYS.accepted) === "1";
+    const sess = getSession();
+
+    if (accepted && sess && sess.phone && sess.name && sess.country && sess.pin) {
+      syncUserDoc(sess);
+      const { peerName, peerStatus } = getEls();
+      if (!state.activePeerId) {
+        if (peerName) peerName.textContent = "Africa Messenger";
+        if (peerStatus) peerStatus.textContent = sess.phone + " • " + sess.country;
+      }
+      switchTab("contacts");
+      return;
     }
 
-    renderTabView(tabName);
-  }
+    const layer = document.createElement("div");
+    layer.id = "amOnboardingLayer";
+    layer.style.cssText =
+      "position:fixed;inset:0;z-index:10060;background:#0b141a;color:#fff;display:flex;align-items:center;justify-content:center;padding:18px;overflow-y:auto;";
 
-  function openMainOverflow() {
-    openModal("Options", function (body, _actions, close) {
-      const items = [
-        { label: "📵 Appels manqués (Audio / Vidéo)", fn: function () { openMissedCallsModal("all"); } },
-        { label: "👤 Nouveau contact (Nom & Numéro)", fn: openNewContactModal },
-        { label: "👥 Nouveau groupe", fn: openNewGroupModal },
-        { label: "📇 Contacts du téléphone (.vcf / Carnet)", fn: importContactsFromDeviceOrVcf },
-        { label: "🟢 Publier un statut", fn: openStatusModal },
-        { label: "🏪 Outils Business", fn: function () { switchTab("tools"); } },
-        { label: "🚪 Se déconnecter", fn: logoutSession, danger: true }
-      ];
-      items.forEach(function (it) {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = it.label;
-        b.style.cssText =
-          "display:block;width:100%;text-align:left;padding:10px 12px;margin-bottom:6px;border-radius:10px;border:1px solid #e9edef;background:" +
-          (it.danger ? "#fdecea" : "#f8f9fa") +
-          ";color:" +
-          (it.danger ? "#d93025" : "#111b21") +
-          ";font-size:14px;font-weight:700;cursor:pointer;";
-        b.addEventListener("click", function () {
-          close();
-          it.fn();
-        });
-        body.appendChild(b);
-      });
-    });
-  }
+    const card = document.createElement("div");
+    card.style.cssText =
+      "width:100%;max-width:410px;background:#111b21;border:1px solid rgba(255,255,255,0.1);border-radius:20px;padding:22px;";
 
-  function openChatOverflow() {
-    const { peerName } = getEls();
-    const curName = (peerName && peerName.textContent.trim()) || "Contact";
-
-    openModal(curName, function (body, _actions, close) {
-      body.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <button type="button" id="amChatMenuCopyLink" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #c8ebd6;background:#e7f8ee;color:#075e54;font-size:13px;font-weight:700;cursor:pointer;">
-            🔗 Copier le lien d'invitation Africa Messenger
-          </button>
-          <button type="button" id="amChatMenuMissed" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;font-size:13px;font-weight:600;cursor:pointer;">
-            📵 Appels manqués
-          </button>
-          <button type="button" id="amChatMenuNewGrp" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;font-size:13px;font-weight:600;cursor:pointer;">
-            👥 Nouveau groupe
-          </button>
-          <button type="button" id="amChatMenuNewCt" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #e9edef;background:#f8f9fa;font-size:13px;font-weight:600;cursor:pointer;">
-            👤 Nouveau contact
-          </button>
-          <button type="button" id="amChatMenuLogout" style="text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #fdecea;background:#fdecea;color:#d93025;font-size:13px;font-weight:700;cursor:pointer;">
-            🚪 Se déconnecter
-          </button>
+    function renderWelcome() {
+      const savedLang = localStorage.getItem(KEYS.lang) || "fr";
+      card.innerHTML = `
+        <div style="text-align:center;margin-bottom:18px;">
+          <h2 style="margin:0 0 8px;font-size:22px;">Bienvenue sur Africa Messenger</h2>
+          <p style="margin:0 0 14px;font-size:13px;color:#aebac1;line-height:1.45;">
+            Consultez nos <span style="color:#25d366;font-weight:600;">Politiques de confidentialité</span> et acceptez nos <span style="color:#25d366;font-weight:600;">Conditions d'utilisation</span>.
+          </p>
+          <select id="amLangSel" style="padding:8px 14px;border-radius:999px;background:#202c33;color:#fff;border:1px solid rgba(255,255,255,0.16);font-size:13px;">
+            <option value="fr" ${savedLang === "fr" ? "selected" : ""}>🌐 Français</option>
+            <option value="en" ${savedLang === "en" ? "selected" : ""}>🌐 English</option>
+            <option value="de" ${savedLang === "de" ? "selected" : ""}>🌐 Deutsch</option>
+          </select>
         </div>
+        <button type="button" id="amAcceptBtn" style="width:100%;padding:13px 16px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:15px;font-weight:700;cursor:pointer;">Accepter et continuer</button>
       `;
-      body.querySelector("#amChatMenuCopyLink").addEventListener("click", function (ev) {
-        copyInviteLink(ev.currentTarget);
+      card.querySelector("#amLangSel").addEventListener("change", function (ev) {
+        localStorage.setItem(KEYS.lang, ev.target.value);
       });
-      body.querySelector("#amChatMenuMissed").addEventListener("click", function () {
-        close();
-        openMissedCallsModal("all");
+      card.querySelector("#amAcceptBtn").addEventListener("click", function () {
+        localStorage.setItem(KEYS.accepted, "1");
+        renderReg();
       });
-      body.querySelector("#amChatMenuNewGrp").addEventListener("click", function () {
-        close();
-        openNewGroupModal();
+    }
+
+    function renderReg() {
+      const prev = sess || {};
+      const opts = COUNTRIES.map(function (c) {
+        const sel = (prev.country || "Bénin") === c.name ? "selected" : "";
+        return `<option value="${c.name}" data-code="${c.code}" ${sel}>${c.name} (${c.code})</option>`;
+      }).join("");
+
+      card.innerHTML = `
+        <h2 style="margin:0 0 4px;font-size:19px;">Inscription & Sécurité PIN</h2>
+        <p style="margin:0 0 14px;font-size:12px;color:#aebac1;">Pays, identité/numéro et PIN sont obligatoires. Le nom d'utilisateur est facultatif.</p>
+
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Identité / Nom (obligatoire)</label>
+        <input id="amRegName" type="text" placeholder="Ex. SAAGUI Alphonse" value="${prev.name || ""}"
+          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
+
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Nom d'utilisateur (facultatif)</label>
+        <input id="amRegUser" type="text" placeholder="Ex. @alphonse (optionnel)" value="${prev.username || ""}"
+          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
+
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Pays & Indicatif (obligatoire)</label>
+        <select id="amRegCountry" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;">
+          ${opts}
+        </select>
+
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <div style="width:88px;flex-shrink:0;">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Indicatif</label>
+            <input id="amRegCode" type="text" value="${prev.countryCode || "+229"}"
+              style="width:100%;padding:10px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
+          </div>
+          <div style="flex:1;">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Numéro de téléphone (obligatoire)</label>
+            <input id="amRegPhone" type="tel" placeholder="Ex. 0191457371" value="${prev.localPhone || ""}"
+              style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;" />
+          </div>
+        </div>
+
+        <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Code PIN (obligatoire, 4 à 8 chiffres)</label>
+        <input id="amRegPin" type="password" inputmode="numeric" maxlength="8" placeholder="Ex. 1234" value="${prev.pin || ""}"
+          style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid #2a3942;background:#202c33;color:#fff;font-size:14px;margin-bottom:10px;" />
+
+        <div id="amRegErr" style="color:#ff6b6b;font-size:12px;min-height:16px;margin-bottom:8px;"></div>
+
+        <button type="button" id="amRegSaveBtn" style="width:100%;padding:12px 16px;border:none;border-radius:999px;background:#25d366;color:#0b141a;font-size:15px;font-weight:700;cursor:pointer;">Confirmer et ouvrir Africa Messenger</button>
+      `;
+
+      const cSel = card.querySelector("#amRegCountry");
+      const cCode = card.querySelector("#amRegCode");
+      if (cSel && cCode) {
+        cSel.addEventListener("change", function () {
+          const opt = cSel.options[cSel.selectedIndex];
+          if (opt && opt.dataset.code) cCode.value = opt.dataset.code;
+        });
+      }
+
+      card.querySelector("#amRegSaveBtn").addEventListener("click", function () {
+        const nameVal = (card.querySelector("#amRegName").value || "").trim();
+        const userVal = (card.querySelector("#amRegUser").value || "").trim();
+        const countryVal = (card.querySelector("#amRegCountry").value || "").trim();
+        const codeVal = (card.querySelector("#amRegCode").value || "").trim();
+        const localVal = (card.querySelector("#amRegPhone").value || "").replace(/\s+/g, "").trim();
+        const pinVal = (card.querySelector("#amRegPin").value || "").trim();
+        const errEl = card.querySelector("#amRegErr");
+
+        if (!countryVal || !codeVal) {
+          errEl.textContent = "Le pays et l'indicatif sont obligatoires.";
+          return;
+        }
+        if (nameVal.length < 2) {
+          errEl.textContent = "L'identité ou le nom est obligatoire.";
+          return;
+        }
+        if (localVal.length < 6) {
+          errEl.textContent = "Le numéro de téléphone est obligatoire.";
+          return;
+        }
+        if (!/^\d{4,8}$/.test(pinVal)) {
+          errEl.textContent = "Le code PIN est obligatoire (4 à 8 chiffres).";
+          return;
+        }
+
+        const fullPhone = cleanPhone(localVal, codeVal);
+        const sessObj = {
+          name: nameVal,
+          username: userVal,
+          country: countryVal,
+          countryCode: codeVal.startsWith("+") ? codeVal : "+" + codeVal,
+          localPhone: localVal,
+          phone: fullPhone,
+          pin: pinVal,
+          createdAt: Date.now()
+        };
+
+        state.activePeerId = "";
+        state.activePeerName = "";
+        state.activeGroupId = "";
+        state.activeGroupName = "";
+        clearReplyOrEdit();
+
+        writeStore(KEYS.session, sessObj);
+        syncUserDoc(sessObj);
+        layer.remove();
+        switchTab("contacts");
       });
-      body.querySelector("#amChatMenuNewCt").addEventListener("click", function () {
-        close();
-        openNewContactModal();
-      });
-      body.querySelector("#amChatMenuLogout").addEventListener("click", function () {
-        close();
-        logoutSession();
-      });
-    });
+    }
+
+    if (accepted) renderReg();
+    else renderWelcome();
+
+    layer.appendChild(card);
+    document.body.appendChild(layer);
   }
 
-  function mountShellBars() {
-    const { headerActions, chatMain, app } = getEls();
+  function mountHeaderAndNav() {
+    const { headerActions, app } = getEls();
 
     if (headerActions && !headerActions.dataset.amReady) {
       headerActions.dataset.amReady = "1";
       [
-        { label: "📞", title: "Appel audio", fn: function () { startWebRtcCall(false); } },
-        { label: "📹", title: "Appel vidéo", fn: function () { startWebRtcCall(true); } },
-        { label: "⋮", title: "Options de discussion", fn: openChatOverflow }
+        { label: "📞", title: "Appeler", fn: openCallMenuMask },
+        { label: "⋮", title: "Infos contact", fn: openContactProfileMask }
       ].forEach(function (cfg) {
         const b = document.createElement("button");
         b.type = "button";
@@ -2549,112 +1850,32 @@
       });
     }
 
-    if (chatMain && !document.getElementById("amFilterBar")) {
-      const fBar = document.createElement("div");
-      fBar.id = "amFilterBar";
-      fBar.style.cssText =
-        "display:flex;align-items:center;gap:6px;padding:6px 10px;background:#f0f2f5;border-bottom:1px solid #e9edef;";
-      fBar.innerHTML = `
-        <input id="amSearchInput" type="search" placeholder="Rechercher..."
-          style="flex:1;min-width:110px;padding:6px 10px;border:1px solid #d1d7db;border-radius:16px;font-size:12px;background:#fff;" />
-        <button type="button" data-f="all" style="padding:5px 9px;border:none;border-radius:14px;font-size:11px;font-weight:700;background:#128c7e;color:#fff;cursor:pointer;">Tous</button>
-        <button type="button" data-f="media" style="padding:5px 9px;border:none;border-radius:14px;font-size:11px;font-weight:600;background:#fff;color:#111b21;cursor:pointer;">Médias</button>
-        <button type="button" id="amMainMenuBtn" title="Menu principal" style="padding:5px 8px;border:none;border-radius:14px;font-size:14px;font-weight:700;background:#fff;color:#111b21;cursor:pointer;">⋮</button>
-      `;
-      chatMain.parentNode.insertBefore(fBar, chatMain);
-
-      const sInp = fBar.querySelector("#amSearchInput");
-      const fBtns = fBar.querySelectorAll("[data-f]");
-      const mBtn = fBar.querySelector("#amMainMenuBtn");
-
-      function applyFilter() {
-        const q = (state.searchText || "").toLowerCase();
-        document.querySelectorAll("#messagesList .msg-bubble, #messagesList .message-item, #messagesList .chat-message").forEach(function (el) {
-          const okTxt = !q || (el.textContent || "").toLowerCase().indexOf(q) !== -1;
-          const okMed = state.filterType === "all" || Boolean(el.querySelector("audio, video, img"));
-          el.style.display = okTxt && okMed ? "" : "none";
-        });
-      }
-
-      if (sInp) {
-        sInp.addEventListener("input", function () {
-          state.searchText = sInp.value.trim();
-          applyFilter();
-        });
-      }
-      fBtns.forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          state.filterType = btn.dataset.f;
-          fBtns.forEach(function (b) {
-            const act = b === btn;
-            b.style.background = act ? "#128c7e" : "#fff";
-            b.style.color = act ? "#fff" : "#111b21";
-          });
-          applyFilter();
-        });
-      });
-      if (mBtn) mBtn.addEventListener("click", openMainOverflow);
-    }
-
-    if (chatMain && !document.getElementById("amLiveContactsStrip")) {
-      const strip = document.createElement("div");
-      strip.id = "amLiveContactsStrip";
-      strip.style.cssText =
-        "display:flex;gap:8px;overflow-x:auto;padding:7px 10px;background:#ffffff;border-bottom:1px solid #e9edef;";
-      chatMain.parentNode.insertBefore(strip, chatMain);
-      renderLiveChatsStrip();
-    }
-
     const host = app || document.body;
     if (!document.getElementById("amBottomNav")) {
       const nav = document.createElement("nav");
       nav.id = "amBottomNav";
-      nav.setAttribute("aria-label", "Navigation principale");
+      nav.setAttribute("aria-label", "Navigation");
       nav.innerHTML = `
         <button type="button" class="am-nav-btn active" data-tab="chats"><span>💬</span><span>Discussions</span></button>
-        <button type="button" class="am-nav-btn" data-tab="groups"><span>◎</span><span>Groupes</span></button>
-        <button type="button" class="am-nav-btn" data-tab="contacts"><span>👥</span><span>Contacts</span></button>
-        <button type="button" class="am-nav-btn" data-tab="tools"><span>🏪</span><span>Outils</span></button>
+        <button type="button" class="am-nav-btn" data-tab="calls"><span>📞</span><span>Appels</span></button>
+        <button type="button" class="am-nav-btn" data-tab="contacts"><span>📇</span><span>Contacts</span></button>
+        <button type="button" class="am-nav-btn" data-tab="tools"><span>⚙️</span><span>Outils</span></button>
       `;
       host.appendChild(nav);
-
       nav.querySelectorAll(".am-nav-btn").forEach(function (btn) {
         btn.addEventListener("click", function () {
           switchTab(btn.dataset.tab);
         });
       });
     }
+  }
 
-    if (!document.getElementById("amFabNew")) {
-      const fab = document.createElement("button");
-      fab.id = "amFabNew";
-      fab.type = "button";
-      fab.title = "Nouveau contact ou groupe";
-      fab.setAttribute("aria-label", "Nouveau contact ou groupe");
-      fab.textContent = "+";
-      fab.addEventListener("click", function () {
-        openModal("Nouvelle action", function (body, _actions, close) {
-          const opts = [
-            { label: "👤 Nouveau contact (Nom & Numéro)", fn: openNewContactModal },
-            { label: "👥 Nouveau groupe", fn: openNewGroupModal },
-            { label: "📇 Contacts du téléphone (.vcf / Carnet)", fn: importContactsFromDeviceOrVcf }
-          ];
-          opts.forEach(function (o) {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.textContent = o.label;
-            b.style.cssText =
-              "display:block;width:100%;text-align:left;padding:11px 12px;margin-bottom:8px;border-radius:10px;border:1px solid #d1d7db;background:#f0f2f5;font-size:14px;font-weight:700;cursor:pointer;";
-            b.addEventListener("click", function () {
-              close();
-              o.fn();
-            });
-            body.appendChild(b);
-          });
-        });
-      });
-      document.body.appendChild(fab);
-    }
+  function openBubbleMenu(bubble) {
+    document.querySelectorAll(".msg-bubble .msg-actions").forEach(function (m) {
+      m.style.display = "none";
+    });
+    const menu = bubble && bubble.querySelector(".msg-actions");
+    if (menu) menu.style.display = "flex";
   }
 
   function bindEvents() {
@@ -2667,10 +1888,7 @@
         clearTimeout(state.typingTimer);
         state.typingTimer = setTimeout(function () {
           syncActivity("");
-        }, 1800);
-      });
-      messageInput.addEventListener("blur", function () {
-        syncActivity("");
+        }, 1600);
       });
       messageInput.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -2682,51 +1900,40 @@
 
     if (sendBtn) sendBtn.addEventListener("click", handleSendText);
     if (voiceBtn) voiceBtn.addEventListener("click", toggleVoice);
-    if (attachBtn) attachBtn.addEventListener("click", pickMediaFile);
+    if (attachBtn) attachBtn.addEventListener("click", pickAttachmentFile);
     if (cancelReplyBtn) cancelReplyBtn.addEventListener("click", clearReplyOrEdit);
 
     document.addEventListener("touchstart", function (ev) {
-      const bubble = ev.target && ev.target.closest(".msg-bubble, .message-item, .chat-message");
+      const bubble = ev.target && ev.target.closest(".msg-bubble");
       if (!bubble) return;
       clearTimeout(state.longPressTimer);
       state.longPressTimer = setTimeout(function () {
-        document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
-          if (el !== bubble) el.classList.remove("am-menu-open");
-        });
-        bubble.classList.add("am-menu-open");
-      }, 480);
+        openBubbleMenu(bubble);
+      }, 450);
     }, { passive: true });
 
     document.addEventListener("touchend", function () {
       clearTimeout(state.longPressTimer);
     }, { passive: true });
 
-    document.addEventListener("touchmove", function () {
-      clearTimeout(state.longPressTimer);
-    }, { passive: true });
-
     document.addEventListener("contextmenu", function (ev) {
-      const bubble = ev.target && ev.target.closest(".msg-bubble, .message-item, .chat-message");
+      const bubble = ev.target && ev.target.closest(".msg-bubble");
       if (!bubble) return;
       ev.preventDefault();
-      document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
-        if (el !== bubble) el.classList.remove("am-menu-open");
-      });
-      bubble.classList.add("am-menu-open");
+      openBubbleMenu(bubble);
     });
 
     document.addEventListener("click", function (ev) {
-      const btn = ev.target && ev.target.closest(".msg-action-btn, .reply-btn, .edit-btn, .delete-btn, [data-action]");
+      const btn = ev.target && ev.target.closest(".msg-action-btn");
       if (btn) {
-        const action = (btn.dataset.action || btn.textContent || "").trim().toLowerCase();
-        const bubble = btn.closest(".msg-bubble, .message-item, .chat-message");
+        const bubble = btn.closest(".msg-bubble");
         if (!bubble) return;
-
-        const msgId = bubble.dataset.msgId || bubble.dataset.id || "";
-        const txtEl = bubble.querySelector(".msg-text, .message-text");
+        const action = btn.dataset.action || "";
+        const msgId = bubble.dataset.msgId || "";
+        const txtEl = bubble.querySelector(".msg-text");
         const curText = txtEl ? txtEl.textContent.trim() : "";
 
-        if (action === "reply" || action === "répondre") {
+        if (action === "reply") {
           state.replyTo = { id: msgId, author: bubble.dataset.senderName || "Message", text: curText };
           state.editingBubble = null;
           state.editingMsgId = "";
@@ -2737,34 +1944,29 @@
             replyBar.style.display = "flex";
           }
           if (messageInput) messageInput.focus();
-          bubble.classList.remove("am-menu-open");
-        } else if (action === "edit" || action === "modifier") {
-          if (!bubble.querySelector("audio")) {
-            state.editingBubble = bubble;
-            state.editingMsgId = msgId;
-            state.replyTo = null;
-            const { replyBar, replyTitle, replyText } = getEls();
-            if (replyBar && replyTitle && replyText) {
-              replyTitle.textContent = "Modifier le message";
-              replyText.textContent = curText;
-              replyBar.style.display = "flex";
-            }
-            if (messageInput) {
-              messageInput.value = curText;
-              syncComposerButtons();
-              messageInput.focus();
-            }
+        } else if (action === "edit" && !bubble.querySelector("audio")) {
+          state.editingBubble = bubble;
+          state.editingMsgId = msgId;
+          state.replyTo = null;
+          const { replyBar, replyTitle, replyText } = getEls();
+          if (replyBar && replyTitle && replyText) {
+            replyTitle.textContent = "Modifier le message";
+            replyText.textContent = curText;
+            replyBar.style.display = "flex";
           }
-        } else if (action === "delete" || action === "supprimer") {
+          if (messageInput) {
+            messageInput.value = curText;
+            syncComposerButtons();
+            messageInput.focus();
+          }
+        } else if (action === "hide") {
+          hideMessageLocally(msgId, bubble);
+        } else if (action === "delete-all") {
           if (!window.confirm("Supprimer ce message pour tout le monde ?")) return;
           if (msgId && hasDb()) {
             db.collection("messages")
               .doc(String(msgId))
               .set({ deleted: true, text: "" }, { merge: true })
-              .catch(function () {});
-            db.collection("messages")
-              .doc(String(msgId))
-              .delete()
               .catch(function () {});
           }
           bubble.remove();
@@ -2772,43 +1974,26 @@
         return;
       }
 
-      if (!ev.target || !ev.target.closest(".msg-actions, .message-actions")) {
-        document.querySelectorAll(".msg-bubble.am-menu-open, .message-item.am-menu-open").forEach(function (el) {
-          el.classList.remove("am-menu-open");
+      if (!ev.target || !ev.target.closest(".msg-actions")) {
+        document.querySelectorAll(".msg-bubble .msg-actions").forEach(function (m) {
+          m.style.display = "none";
         });
       }
     });
 
-    const obs = new MutationObserver(function (mutations) {
-      mutations.forEach(function (m) {
-        m.addedNodes.forEach(function (node) {
-          if (node && node.nodeType === 1) normalizeBubbles(node);
-        });
-      });
-    });
-
-    if (document.body) {
-      normalizeBubbles(document.body);
-      obs.observe(document.body, { childList: true, subtree: true });
-    }
-
     window.addEventListener("beforeunload", function () {
       syncActivity("");
-      hangupWebRtcCall(false);
+      hangupCall(false);
     });
-
-    window.africaMessengerSetPeer = watchPeerPresence;
   }
 
   function startApp() {
-    mountShellBars();
+    mountHeaderAndNav();
     mountOnboardingIfNeeded();
     requestNotificationPermissionOnce();
-    updateMissedCallsBadge();
-    normalizeBubbles(document.body);
-    listenRemoteMessages();
-    listenRegisteredUsersAsContacts();
-    initWebRtcCallSignaling();
+    listenRegisteredUsers();
+    listenIncomingAlerts();
+    initCallSignaling();
     bindEvents();
     syncComposerButtons();
   }
